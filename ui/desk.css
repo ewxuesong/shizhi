@@ -811,3 +811,118 @@ dialog.planner{max-width:min(695px,94vw)}
 @media(max-width:480px){.planbuttons{gap:6px}.planbuttons button:not(.iconbtn){padding:0 10px;font-size:13px;gap:5px}.planbuttons button.iconbtn{width:25px}}
 @media(max-width:360px){.planbuttons button:not(.iconbtn) .ic{display:none}}
 
+
+/* The source selector, authorization and final send stay separate. */
+dialog.planner{max-width:min(710px,95vw);background:#fff;overscroll-behavior:contain}
+.planner .dialoghead{padding-block:13px}
+.planner .dialogbody{padding-top:22px}
+.assistanttop,.engine,.reviewhead,.reviewhead h3,.routehead,.routehead strong,.connectline,.connected,.waitinggrant,.modelnote,.runbuttons,#modelstatus,.modeinfo,.skillpanel h4,.acceptance h4,.citations,.codeform{display:flex;align-items:center;gap:8px}
+.assistanttop,.reviewhead,.routehead,.runbuttons,.waitinggrant{justify-content:space-between}
+.assistanttop{font-size:12.5px;color:var(--muted);margin-bottom:14px}
+.engine,.modeinfo{font-size:12.5px;font-weight:600;gap:6px;color:#bc431a;background:#fff0e8;border-radius:24px;padding:5px 11px;width:fit-content}
+.engine .ic{fill:#fa6635;stroke:#fa6635}
+#plan-form .quick,.quick{color:#636b78;font-size:13px;padding:7px 6px}
+.quick:hover{color:var(--orange)}
+#plan-form .dark,.runbuttons .primary{border-radius:11px;min-height:39px}
+#review,#response{scroll-margin-top:65px;overflow-wrap:anywhere}
+#review:not(:empty){border-top:1px solid var(--line);margin-top:23px;padding-top:17px}
+.reviewhead h3{font-weight:650;font-size:18px}
+.reviewhead h3 svg{color:var(--orange)}
+.agent p.reviewgoal{font-size:14px;font-weight:600;margin:7px 0 2px;color:var(--ink)}
+.agent p.reviewcount,#selection,.agent .previous p{color:var(--muted);font-size:13px;line-height:1.65}
+.materials{border:1px solid #e6e9ee;border-radius:13px;max-height:min(245px,29dvh);overflow-y:auto;margin:13px 0 7px;scrollbar-width:thin;scrollbar-color:#d1d5db transparent;overscroll-behavior:contain}
+.materials:empty{display:none}
+.pick{display:grid;grid-template-columns:20px 1fr;padding:10px 13px;gap:10px;align-items:start}
+.pick+.pick{border-top:1px solid #edf0f1}
+.pick:has(input:checked){background:#fffcf9}
+.pick input,#cost input{width:17px;height:17px;accent-color:#f05222;margin:3px 0;cursor:pointer}
+.pick details{min-width:0;line-height:1.5}
+.pick summary{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;list-style:none;cursor:pointer}
+.pick summary::-webkit-details-marker{display:none}
+.pick summary b{grid-column:1;font-size:14px;font-weight:580;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.pick details[open] summary b{white-space:normal}
+.pick summary small{grid-column:1;color:#757b86;font-size:12px;margin-top:2px}
+.pick summary svg{grid-column:2;grid-row:1/3;color:#828893}
+.pick details[open] svg{transform:rotate(180deg)}
+.pick textarea,.codeform input,.tune textarea{background:white;border:1px solid #dbdfe4;border-radius:8px;padding:10px 12px;min-width:0;width:100%;font-size:14px;line-height:1.6;margin-top:8px;resize:vertical}
+#selection{font-size:12px;color:#656e7b}
+#cloudbox{border-radius:13px;background:#f6f7f9;padding:14px 16px;margin:15px 0 10px}
+.routehead strong{font-size:14px;white-space:nowrap}
+.routehead strong svg{color:var(--orange)}
+.routehead select{max-width:70%;min-width:0;padding:6px 10px;border:1px solid #dadfe5;border-radius:10px;background-color:white;font-size:14px;text-overflow:ellipsis}
+.agent #cost,.agent .modelnote,.connectline small,.grantnote,.wire summary,.waitinggrant,.previous summary,#grant details{font-size:12.5px;line-height:1.65;color:#626b78}
+#cost{margin:7px 0 0}
+#cost label{display:inline;cursor:pointer}
+#cost input{vertical-align:middle;margin-right:5px}
+#cost a,.wire summary,.previous summary,.grantnote{color:#b44017}
+#grant{margin-top:11px}
+.connectline,.connected,.waitinggrant{padding-top:12px;border-top:1px solid #e2e4e9;font-size:13px;gap:14px}
+#authlink{font-weight:560;color:#fff;display:inline-flex;align-items:center;gap:5px;flex:none;background:#20242c;padding:10px 15px;border-radius:10px}
+#authlink:hover{background:#404653}
+.connected{gap:6px;color:#276b59}
+.connected button{margin-left:auto;color:#666d79}
+.modelnote{align-items:flex-start;margin:12px 0 5px}
+.modelnote svg{margin-top:2px;color:#28705c}
+.wire summary,.previous summary,#grant details summary{cursor:pointer}
+.wire pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.65 system-ui,sans-serif;color:#535b65;border:1px solid var(--line);background:#f8f9fb;border-radius:9px;max-height:215px;overflow:auto;padding:14px}
+.runbuttons{margin-top:13px;flex-wrap:wrap;gap:6px}
+#modelstatus:not(:empty){padding:13px 0 4px;font-size:13px;color:#a64725}
+#modelstatus.generating{color:var(--ink)}
+.generating::before{content:'';height:13px;width:13px;border-radius:50%;border:2px solid #ffc1a8;border-top-color:#ed4d14;animation:turn .85s linear infinite;flex:none}
+@keyframes turn{to{transform:rotate(360deg)}}
+#modelstatus button{margin-left:auto}
+.modeinfo{margin-bottom:11px}
+.skillpanel,.acceptance{margin:18px 0;padding:17px 19px;border-radius:14px;background:#f5f7fa}
+.skillpanel h4,.acceptance h4,#response>h4{font-size:16px}
+.skillpanel h4 svg{color:#df5825}
+.skillpanel section{margin-top:13px;border-top:1px solid #e2e6eb;padding-top:13px}
+.skillpanel section b{font-size:15px}
+.agent .skillpanel p,.agent .acceptance p{margin-top:5px;font-size:14.5px;line-height:1.78}
+.acceptance{background:#eef8f4}
+.acceptance h4 svg{color:#2a7763}
+.citations{gap:6px;flex-wrap:wrap;margin-top:9px;min-width:0}
+.citations button,#response li .citations button{font-size:12px;max-width:100%;padding:4px 8px;background:#fff;border:1px solid #e4e7eb;color:#646b76;text-align:left;margin-top:0;overflow-wrap:anywhere}
+.citations button:hover{color:#bc431a;border-color:#ffc6a9}
+.suggestion{display:block;font-size:12px;color:#7c7070;margin-top:7px}
+.tune{margin-top:21px;border-top:1px solid var(--line);padding-top:16px;display:grid;gap:5px}
+.tune label{font-size:16px;font-weight:600}
+.tune button{justify-self:end}
+@media(max-width:600px){
+ .planner .dialoghead{padding:12px 16px}
+ .planner .dialogbody{padding:16px 17px 24px}
+ .engine,.assistanttop,.agent .modelnote,.connectline small{font-size:12px}
+ .engine{padding:5px 9px}
+ .agent p.intro{font-size:14px}
+ #plan-form .dark,.runbuttons .primary{font-size:13px;padding:0 12px}
+ #cloudbox{padding:12px}
+ .connectline{align-items:flex-start;flex-direction:column;gap:9px}
+ .routehead select{font-size:13px;max-width:60%}
+ .routehead strong{font-size:13px;gap:4px}
+ .pick{padding:10px;gap:6px}
+ .pick textarea,.tune textarea{font-size:16px}
+ #response li{padding-left:24px}
+ #response li label{margin-left:-24px;gap:7px}
+ .skillpanel,.acceptance{padding:14px}
+}
+@media(max-width:375px){
+ .engine{font-size:11px}
+ .routehead{flex-wrap:wrap}
+ .routehead select{min-width:100%}
+ .runbuttons button .ic,#plan-form .quick .ic{display:none}
+ #plan-form{padding:12px}
+ .runbuttons .quick{font-size:12px;padding:0}
+}
+
+.moreMaterials{margin:7px 0}
+.moreMaterials summary{cursor:pointer;font-size:13px;color:#49596c}
+#moreQuery{font-size:15px;line-height:1.5;border:1px solid #dce0e5;border-radius:10px;padding:9px 12px;width:100%;margin:8px 0}
+#moreOptions{max-height:175px;overflow:auto}
+#moreOptions button{width:100%;justify-content:flex-start;text-align:left;color:#505c69;line-height:1.45;font-size:13px;padding:8px 5px}
+#moreOptions button:hover{background:#f5f6f8}
+.connected{flex-wrap:wrap}
+.connected a{color:#49596c;font-size:12px}
+.agent>.textbtn[data-do=login]{margin:-10px 0 14px}
+.agent p.intro{margin-bottom:15px}
+#modelSettings{font-size:13px;color:#535f70}
+#cloudbox{scroll-margin-top:75px}
+

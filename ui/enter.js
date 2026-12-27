@@ -2,6 +2,7 @@ import { openStore } from './github.js'
 import { remember, recall, forget } from './session.js'
 const $=id=>document.getElementById(id)
 const field=$('password'), button=$('submit'), message=$('error'), form=$('login')
+const launchAssistant=new URL(location.href).searchParams.has('assistant')
 const mountPath=new URL('./',location.href)
 const prompt={
   signin:'无法打开私有仓库。请确认令牌有效，并且只授权了 shizhi-data。',
@@ -48,7 +49,7 @@ async function enter(token,save,auto=false,local=false){
   try{
     if(!local&&!/^github_pat_[A-Za-z0-9_]{20,}$/.test(token))throw Error('invalid')
     const store=local?localStore():openStore(token)
-    const [{seed,icons},{mount}]=await Promise.all([store.bootstrap(),import('./desk.js?v=studio2')])
+    const [{seed,icons},{mount}]=await Promise.all([store.bootstrap(),import('./desk.js?v=studio3')])
     if(!local){
       const {fieldGuides}=await import('./fieldbook.js')
       const ids=new Set(seed.guides.map(g=>g.id))
@@ -61,7 +62,7 @@ async function enter(token,save,auto=false,local=false){
     field.value=''
     const css=document.createElement('link')
     css.rel='stylesheet'
-    css.href='./ui/desk.css?v=studio2'
+    css.href='./ui/desk.css?v=studio3'
     css.media='not all'
     await new Promise((resolve,reject)=>{
       css.onload=resolve
@@ -77,7 +78,7 @@ async function enter(token,save,auto=false,local=false){
     window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
     if(!local)history.replaceState(null,'',mountPath.href)
     document.body.classList.toggle('local',local)
-    mount(seed,store.requestSync,local?()=>location.assign(mountPath.href+'?login'):signOut,mountPath.href,local)
+    mount(seed,store.requestSync,local?()=>location.assign(mountPath.href+($('modal')?.open&&$('modal').classList.contains('planner')?'?login&assistant':'?login')):signOut,mountPath.href,local,launchAssistant)
   }catch(e){
     if(auto&&['signin','permission','public','invalid'].includes(e.message))await forget().catch(()=>{})
     message.textContent=prompt[e.message]||prompt.server
