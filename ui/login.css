@@ -134,3 +134,7 @@ input[type="password"] + button .strike { display: none; }
   form { margin-top: 20px; }
   header { height: 38px; padding: 0; background: none; }
 }
+header a { margin-left: auto; text-decoration: none; color: #14263e; background: #fffcf6eb; font-size: 14px; font-weight: 560; padding: 6px 13px; border-radius: 18px; }
+header a:hover { text-decoration: underline; text-underline-offset: 4px; }
+@media(max-width:760px) { header a { font-size: 12px; padding: 5px 10px; } }
+@media(max-width:360px) { header span { display:none; } }
