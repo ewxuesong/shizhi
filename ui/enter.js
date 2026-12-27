@@ -13,14 +13,14 @@ const prompt={
   server:'连接 GitHub 失败。请检查网络，稍后再试。'
 }
 const changes=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('shizhi-login-v1'):null
-if(changes)changes.onmessage=e=>{if(e.data==='logout')location.replace(mountPath.href)}
+if(changes)changes.onmessage=e=>{if(e.data==='logout')location.replace(mountPath.href+'?login')}
 async function signOut(){
   try {await forget()} catch {
     if($('syncInfo'))$('syncInfo').textContent='未能清除设备登录信息。请在浏览器中清除此网站的数据。'
     return
   }
   changes?.postMessage('logout')
-  location.replace(mountPath.href)
+  location.replace(mountPath.href+'?login')
 }
 function showIcons(raw){
   // Only simple paths and shapes are allowed in the app's SVG sprite.
@@ -38,7 +38,7 @@ function showIcons(raw){
   return document.importNode(root,true)
 }
 let busy=false
-async function enter(token,save,auto=false){
+async function enter(token,save,auto=false,local=false){
   if(busy)return
   busy=true
   button.disabled=true
@@ -46,9 +46,14 @@ async function enter(token,save,auto=false){
   text.textContent='正在连接…'
   message.textContent=''
   try{
-    if(!/^github_pat_[A-Za-z0-9_]{20,}$/.test(token))throw Error('invalid')
-    const store=openStore(token)
-    const [{seed,icons},{mount}]=await Promise.all([store.bootstrap(),import('./desk.js')])
+    if(!local&&!/^github_pat_[A-Za-z0-9_]{20,}$/.test(token))throw Error('invalid')
+    const store=local?localStore():openStore(token)
+    const [{seed,icons},{mount}]=await Promise.all([store.bootstrap(),import('./desk.js?v=studio2')])
+    if(!local){
+      const {fieldGuides}=await import('./fieldbook.js')
+      const ids=new Set(seed.guides.map(g=>g.id))
+      seed.guides.push(...fieldGuides.filter(g=>!ids.has(g.id)))
+    }
     const symbols=showIcons(icons)
     if(!auto&&save){
       try {await remember(token)} catch {throw Error('storage')}
@@ -56,7 +61,7 @@ async function enter(token,save,auto=false){
     field.value=''
     const css=document.createElement('link')
     css.rel='stylesheet'
-    css.href='./ui/desk.css'
+    css.href='./ui/desk.css?v=studio2'
     css.media='not all'
     await new Promise((resolve,reject)=>{
       css.onload=resolve
@@ -70,7 +75,9 @@ async function enter(token,save,auto=false){
     css.media='all'
     window.scrollTo(0,0)
     window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
-    mount(seed,store.requestSync,signOut,mountPath.href)
+    if(!local)history.replaceState(null,'',mountPath.href)
+    document.body.classList.toggle('local',local)
+    mount(seed,store.requestSync,local?()=>location.assign(mountPath.href+'?login'):signOut,mountPath.href,local)
   }catch(e){
     if(auto&&['signin','permission','public','invalid'].includes(e.message))await forget().catch(()=>{})
     message.textContent=prompt[e.message]||prompt.server
@@ -78,6 +85,26 @@ async function enter(token,save,auto=false){
     button.disabled=false
     text.textContent='进入工作台'
   }finally{busy=false}
+}
+function localStore(){
+  const key='shizhi-local-desk-v2'
+  return {
+    async bootstrap(){
+      const [{sampleRows,fieldGuides,sampleAreas},{default:icons}]=await Promise.all([import('./fieldbook.js'),import('./icons.js')])
+      return {seed:{rows:sampleRows,guides:fieldGuides,areas:sampleAreas,paths:[],name:'本机体验空间'},icons}
+    },
+    async requestSync(revision,payload){
+      function transact(){
+        const current=JSON.parse(localStorage.getItem(key)||'null')||{revision:0,data:null}
+        if(!payload)return current
+        if(revision!==current.revision)return {conflict:true}
+        const updated={revision:revision+1,data:payload}
+        localStorage.setItem(key,JSON.stringify(updated))
+        return updated
+      }
+      return navigator.locks?navigator.locks.request(key,transact):transact()
+    }
+  }
 }
 if(window.top!==window.self){
   field.disabled=button.disabled=true
@@ -87,6 +114,12 @@ if(window.top!==window.self){
     e.preventDefault()
     enter(field.value.trim(),$('remember').checked)
   })
-  const saved=await recall().catch(()=>'')
+  const params=new URL(location.href).searchParams
+  const saved=params.has('local')?'':await recall().catch(()=>'')
   if(saved&&!field.value&&!busy)await enter(saved,false,true)
+  else if(!params.has('login'))await enter('',false,false,true)
+}
+if($('waiting')){
+  $('waiting').remove()
+  document.querySelector('main').style.display=''
 }

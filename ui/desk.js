@@ -1,5 +1,8 @@
-export function mount(SEED,requestSync,logout,deskUrl){
-const OWNER='shizhi-data';
+import {drawScene} from './scenes.js'
+import {drawFlight} from './flight.js'
+import {planBrief} from './planner.js'
+export function mount(SEED,requestSync,logout,deskUrl,isLocal=false){
+const OWNER=isLocal?'local-studio': 'shizhi-data';
 // Local, extractive summaries. Titles and tags can inform ranking, never supply prose.
 (() => {
   'use strict';
@@ -1220,7 +1223,7 @@ const available=()=>compiled.filter(g=>!g.hidden)
 const guideById=id=>compiled.find(g=>g.id===id)
 const bookMode=()=>view==='today'||view==='guide'||view==='topics'&&!!query
 const memo=id=>(state.book[id]??={})
-const kindName={original:'延伸实作',synthesis:'综合方法',extract:'新增摘编'}
+const kindName={field:'实作课',original:'延伸实作',synthesis:'综合方法',extract:'新增摘编'}
 const coreRows=new Set(SEED.rows.filter(r=>r.summary).map(r=>r.id))
 function cleanBook(value){
  const book=Object.create(null)
@@ -1232,18 +1235,22 @@ function cleanBook(value){
 }
 function makeBook(){
  const rows=state.items.filter(canRecommend)
- const extras=rows.filter(r=>r.body||r.summary&&(!coreRows.has(r.id)||r.kind!=='作者简介'))
+ const extras=rows.filter(r=>!isPlan(r)).filter(r=>r.body||r.summary&&(!coreRows.has(r.id)||r.kind!=='作者简介')&&!(isLocal&&originals.get(r.id)?.summary===r.summary))
  compiled=Studio.compile(SEED.guides,rows,extras,state.book)
+ if(isLocal)for(const g of compiled){
+  if(g.kind==='field')g.refs.push(...rows.filter(r=>r.guideId===g.id&&!g.refs.includes(r)))
+ }
 }
 function bookResults(){
  if(query)return Studio.search(available(),query,SEED.areas)
  if(view==='today'){
-  let rs=Studio.daily(available(),date,prefs(),state.editions),ids=rs.map(g=>g.id)
+  const pool=available().filter(g=>isLocal||g.kind!=='field')
+  let rs=Studio.daily(pool.length?pool:available(),date,prefs(),state.editions),ids=rs.map(g=>g.id)
   if(date===today()&&JSON.stringify(state.editions[date])!==JSON.stringify(ids)){state.editions[date]=ids;persist()}
   return rs
  }
  return compiled.filter(g=>g.hidden===(bookFilter==='已收起')&&(!bookGroup||bookGroup===g.group)&&
-  (bookFilter==='常用'?g.starred:bookFilter==='未读'?!g.read:bookFilter==='新增摘编'?g.extraIDs.length:bookFilter==='有笔记'?g.note:true))
+  (bookFilter==='实作课'?g.kind==='field':bookFilter==='常用'?g.starred:bookFilter==='未读'?!g.read:bookFilter==='新增摘编'?g.extraIDs.length:bookFilter==='有笔记'?g.note:true))
 }
 function saveBook(rs,title,areas=[]){
  if(!rs.length)return toast('没有可导出的内容')
@@ -1269,7 +1276,7 @@ async function copyGuide(id,action,el){
  }catch{
   const area=document.createElement('textarea')
   area.value=content;area.className='copybox';area.readOnly=true;area.setAttribute('aria-label','选中文字后复制');area.rows=6
-  const container=modal.open?modal.querySelector('.guide-reading'):el.closest('.feature')||main
+  const container=modal.open?modal.querySelector('.guide-reading,.playtext'):el.closest('.feature')||main
   container.querySelector('.copybox')?.remove()
   container.prepend(area);area.focus();area.select();toast('文字已选中，请用系统复制')
  }
@@ -1294,7 +1301,7 @@ function promptButton(g,cls='soft'){
 }
 function refs(g){
  return '<details class="sources"><summary>'+(g.kind==='original'?'选题依据与说明':'整理依据与说明')+' · '+g.refs.length+' 条</summary><p>'+
- (g.kind==='original'?'选题来自同类收藏的标题，具体做法为原创练习，未据此推断视频内容。':g.kind==='synthesis'?'综合多条作者简介整理，步骤、示例和提示词为延伸建议，未逐段核验视频。':'按主题整理导入材料中的关键句，已合并相似表述。')+
+ (g.kind==='field'?(isLocal?'拾知原创实作课，关联的收藏为演示素材。':'拾知原创实作课。'):g.kind==='original'?'选题来自同类收藏的标题，具体做法为原创练习，未据此推断视频内容。':g.kind==='synthesis'?'综合多条作者简介整理，步骤、示例和提示词为延伸建议，未逐段核验视频。':'按主题整理导入材料中的关键句，已合并相似表述。')+
  (g.extraIDs.length&&g.kind!=='extract'?'新增材料单独摘编。':'')+'</p>'+
  g.refs.map(r=>'<div><span>'+esc(r.author||sourceNames[r.source])+'</span>'+(web(r.url)?'<a href="'+esc(web(r.url))+'" target="_blank" rel="noopener noreferrer">'+esc(label(r))+ic('ExternalLink',13)+'</a>':esc(label(r)))+'</div>').join('')+'</details>'
 }
@@ -1308,7 +1315,10 @@ function readLesson(id,stay=false){
  let title=readingOrder.length>1?'创作手册　'+(i+1)+' / '+readingOrder.length:'创作手册'
  show(title,`<div class="dialogbody reading guide-reading">
  <div class="guidebar">${guideMeta(g)}<div class="smallrow">${pinButton(g)}${ib('guideExport','导出这篇方法','Download',args)}${ib('shelve',g.hidden?'恢复到手册':'收起这篇方法',g.hidden?'Undo2':'Archive',args)}</div></div>
- <h1>${esc(g.title)}</h1><p class="guidethesis">${esc(g.lead)}</p>
+ ${returnPlan?btn('planBack','返回创作方案','ArrowLeft','textbtn'):''}
+ <h1>${esc(g.title)}</h1>
+ <div class="studyactions">${g.steps.length?watchButton(g):''}${promptButton(g)}${btn('assistant','定制方案','Sparkles','soft',args,15)}</div>
+ <p class="guidethesis">${esc(g.lead)}</p>
  ${g.input?'<p class="needs"><b>准备材料</b>'+esc(g.input)+'</p>':''}
  ${g.steps.length?stepsHTML(g):''}
  ${g.example?'<div class="example"><h3>'+ic('ScanLine',18)+'实作示例</h3><p>'+esc(g.example)+'</p></div>':''}
@@ -1324,28 +1334,22 @@ function readLesson(id,stay=false){
 }
 function guideList(rs){
  return '<div class="methodfeed '+(grid()?'tiles':'')+'">'+rs.map(g=>{
-  let art={'poster-series':6,'relight-photo':2,'silent-ad':8,'jump-weight':5,'script-shots':2,'search-transition':4,'design-briefing':0,'motion-handoff':4,'local-edit':3,'component-spec':1,'character-turn':7,'brand-directions':3,'lineart-color':5}[g.id]??covers[g.group]??3
-  return `<article class="method" data-do="lesson" ${methodAttr(g)}><div class="pic p${art}"></div>
+  return `<article class="method" data-do="lesson" ${methodAttr(g)}><div class="pic" style="background:${coverCSS(tileArt(g))}">${durationButton(g)}</div>
   <div class="methodtext"><div class="guidebar">${guideMeta(g)}${pinButton(g)}</div>
   <h3>${btn('lesson',esc(g.title),'','',methodAttr(g))}</h3>
   <p>${esc(g.lead)}</p>
-  <div class="methodfoot">${g.hidden?btn('shelve','恢复到手册','Undo2','textbtn',methodAttr(g),15):btn('lesson',g.steps.length?'查看完整方法':'查看归并要点','','textbtn',methodAttr(g),15)}
+  <div class="methodfoot">${g.hidden?btn('shelve','恢复到手册','Undo2','textbtn',methodAttr(g),15):g.steps.length?btn('play','播放讲解','Play','textbtn',methodAttr(g),14):btn('lesson','查看归并要点','','textbtn',methodAttr(g),15)}
   ${promptButton(g,'plain')}</div></div></article>`
  }).join('')+'</div>'
 }
 function dateControl(){
  return `<div class="datebar">${ib('prev','前一天','ChevronLeft','',15)}<label>${ic('CalendarDays',15)}${dateCN(date)}<input type="date" aria-label="选择简报日期" id="date" value="${date}" max="${today()}"></label>${ib('next','后一天','ChevronRight',date===today()?'disabled':'',15)}${date!==today()?btn('now','今天','','textbtn'):''}</div>`
 }
-function feature(g,isDay){
- let buttons=btn('begin',g.steps.length?'查看完整方法':'查看归并要点','BookOpen','dark',methodAttr(g))+promptButton(g,'soft')+pinButton(g)
- return `<section class="feature ${isDay?'':'result'}" ${methodAttr(g)}>
- <div class="${isDay?'hero':'resulthead'}">
- ${isDay?dateControl()+'<span class="featurekind">'+kindName[g.kind]+'</span>':guideMeta(g)}
- <h1>${esc(g.title)}</h1><p>${esc(g.lead)}</p>
- <div class="heroflex">${buttons}</div></div>
- ${g.steps.length?stepsHTML(g):''}
- ${g.additions.length?supplement(g):''}
- ${g.example?'<div class="exampleline"><b>举个例子</b><p>'+esc(g.example)+'</p></div>':''}
+function feature(g){
+ return `<section class="feature result" ${methodAttr(g)}>
+ <div class="resulthead">${guideMeta(g)}<h1>${esc(g.title)}</h1><p>${esc(g.lead)}</p>
+ <div class="heroflex">${g.steps.length?watchButton(g):''}${btn('begin','阅读方法','BookOpen','dark',methodAttr(g))}${promptButton(g)}${pinButton(g)}</div></div>
+ ${g.steps.length?stepsHTML(g):''}${g.additions.length?supplement(g):''}
  </section>`
 }
 function areaView(a,short=false){
@@ -1357,12 +1361,7 @@ function areaView(a,short=false){
 }
 function bookPage(){
  const rs=bookResults(),head=rs[0],day=view==='today'&&!query
- if(day){
-  const other=rs.slice(1)
-  let title=date===today()?'今日重点':'往期重点'
-  return '<div class="sectionbar dailyhead"><h2>'+title+'</h2><span>'+rs.filter(r=>r.read).length+' / '+rs.length+' 已读</span>'+toolbar()+'</div>'+
-  (head?feature(head,true)+(other.length?'<div class="sectionbar moretitle"><h2>继续读<span>'+other.length+'</span></h2>'+btn('nav','全部方法','','textbtn','data-key="guide"',15)+'</div>'+guideList(other):''):dateControl()+bookEmpty('这一天还没有合适的方法','可以回到今天，或浏览创作手册。'))
- }
+ if(day)return dashboard(rs)
  if(query){
   const area=Studio.matchArea(SEED.areas,query)
   return '<div class="sectionbar"><h2>匹配的方法<span>'+rs.length+'</span></h2>'+btn('rawSearch','查原始收藏','LibraryBig','plain','',15)+'</div>'+(area?areaView(area,true):'')+
@@ -1371,7 +1370,7 @@ function bookPage(){
  const tab=k=>btn('bookFilter',k,'',bookFilter===k?'active':'','data-key="'+k+'" aria-pressed="'+(bookFilter===k)+'"')
  const groupButton=k=>btn('bookGroup',esc(k||'全部领域'),'',bookGroup===k?'active':'','data-key="'+esc(k)+'" aria-pressed="'+(bookGroup===k)+'"')
  return '<div class="sectionbar"><h2>创作手册<span>'+rs.length+'</span></h2>'+toolbar()+'</div><p class="intro">按你要做的事查方法。每篇都能直接读，整理依据收在文末。</p>'+
- '<div class="filters booktabs">'+['全部','常用','未读','有笔记','新增摘编','已收起'].map(tab).join('')+'</div>'+
+ '<div class="filters booktabs">'+['全部','实作课','常用','未读','有笔记','新增摘编','已收起'].map(tab).join('')+'</div>'+
  '<div class="groupbar">'+['',...distinct(compiled.map(g=>g.group))].map(groupButton).join('')+'</div>'+
  (rs.length?guideList(rs):bookEmpty('这里还没有内容',bookFilter==='新增摘编'?'添加带正文或摘要的材料后，可以在这里读到归并后的要点。':bookFilter==='已收起'?'在方法详情里点「从手册收起」，随时可以在这里恢复。':'试试其他筛选条件，或点星标加入常用。'))
 }
@@ -1408,7 +1407,7 @@ const stamp=()=>lastOK?new Date(lastOK).toLocaleTimeString('zh-CN',{hour:'2-digi
 function paintSync(){
  for(const b of $$('[data-cloud]')){
   b.dataset.tone=tone
-  b.innerHTML=ic(tone==='ok'?'CloudCheck':tone==='error'?'Unplug':'RefreshCcw',16)+'<span>'+esc(statusText)+'</span>'
+  b.innerHTML=ic(tone==='ok'?(isLocal?'HardDrive':'CloudCheck'):tone==='error'?'Unplug':'RefreshCcw',16)+'<span>'+esc(statusText)+'</span>'
   b.title=(lastFailure||'上次检查 '+stamp())+' · 点此同步'
   b.setAttribute('aria-label',statusText+'，立即同步')
  }
@@ -1416,8 +1415,13 @@ function paintSync(){
  if(line)line.textContent=lastFailure||(lastOK?'上次检查 '+stamp()+' · ':'')+statusText
  for(const node of $$('[data-cloud-note]'))node.textContent=lastFailure||statusText
 }
-function status(label,color,why=''){statusText=label;tone=color;lastFailure=why;paintSync()}
-function schedule(ms=1550){
+function status(label,color,why=''){
+ if(isLocal){
+  label=color==='ok'?'本机已保存':color==='error'?'保存失败':'本机保存中'
+  if(color==='error')why='请检查浏览器存储空间，或先导出备份。'
+ }
+ statusText=label;tone=color;lastFailure=why;paintSync()}
+function schedule(ms=isLocal?80:1550){
  clearTimeout(alarm)
  alarm=setTimeout(()=>syncNow(),ms)
 }
@@ -1452,11 +1456,16 @@ function persist(){
  if(!ready)return
  changed++;dirty=true
  stash()
- if(!navigator.onLine)status('离线待传','error',cached?'网络恢复后会自动上传。':'离线且缓存不可用，请先导出备份。')
+ if(!isLocal&&!navigator.onLine)status('离线待传','error',cached?'网络恢复后会自动上传。':'离线且缓存不可用，请先导出备份。')
  else status('同步中','wait',cached?'':'本机暂存不可用，请保持页面打开。')
  schedule()
 }
 function failure(e){
+ if(isLocal){
+  status('保存失败','error')
+  if(!ready)main.innerHTML='<section class="empty"><h3>暂时无法读取本机工作台</h3><p>请允许本网站使用浏览器存储后重试。</p><button data-do="sync" class="soft">重试</button> <a href="?login">登录云空间</a></section>'
+  return
+ }
  const kind=e.message
  const reason={
   signin:'令牌已失效或无法读取私有数据，请重新登录。',
@@ -1488,7 +1497,7 @@ function updateVisible(){
 async function syncNow(manual=false){
  if(working){busyAgain=true;return}
  if(!ready)return start()
- if(!navigator.onLine){failure(Error('offline'));return}
+ if(!isLocal&&!navigator.onLine){failure(Error('offline'));return}
  working=true
  if(manual||dirty)status('同步中','wait')
  try{
@@ -1521,7 +1530,7 @@ async function syncNow(manual=false){
   }
   lastOK=Date.now()
   if(!dirty)status('已同步','ok')
-  if(manual)toast('云端已同步 · '+stamp())
+  if(manual)toast((isLocal?'本机已保存 · ':'云端已同步 · ')+stamp())
  }catch(e){failure(e);if(manual||e.message==='size')toast(lastFailure)}
  finally{working=false;if(busyAgain){busyAgain=false;schedule(120)}}
 }
@@ -1531,6 +1540,7 @@ async function start(){
  try{
   const current=await requestSync(null)
   revision=current.revision;base=decodeDesk(current.data);state=structuredClone(base)
+  if(isLocal&&!revision)state.editions[today()]=['camera-flight','clay-set','editorial-grid','match-cut','color-script']
   recoverDrafts()
   ready=true;lastOK=Date.now();drawTop();render()
   if(dirty||!revision)persist()
@@ -1541,15 +1551,282 @@ async function start(){
 setInterval(()=>{if(document.visibilityState==='visible'&&!working)syncNow()},12000)
 window.addEventListener('focus',()=>schedule(150))
 window.addEventListener('online',()=>schedule(40))
-window.addEventListener('offline',()=>failure(Error('offline')))
+window.addEventListener('offline',()=>!isLocal&&failure(Error('offline')))
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(dirty)syncNow()}else schedule(80)})
 window.addEventListener('pagehide',()=>{if(dirty)syncNow()})
 window.addEventListener('pageshow',e=>{if(e.persisted)schedule(0)})
 modal.addEventListener('close',()=>schedule(120))
 
+// A single daily selection drives the cover, gallery, calendar and exports.
+let slideId='',homeTopic='',returnPlan=false
+const pad=n=>String(n).padStart(2,'0')
+function tileArt(g){
+ const fixed={'camera-flight':'portal','clay-set':0,'editorial-grid':1,'color-script':4,'match-cut':2,'glass-ui':7,'lineart-color':1,'silent-ad':8,'script-shots':6,'poster-series':5,'character-turn':0,'component-spec':7,'relight-photo':4,'search-transition':3,'design-briefing':2}
+ if(Object.hasOwn(fixed,g.id))return fixed[g.id]
+ const t=g.title||''
+ return /角色|图标|智能体/.test(t)?0:/海报|文字|排版/.test(t)?5:/分镜|产品/.test(t)?8:/人像|人物|照片/.test(t)?4:/视频|剪辑|镜头/.test(t)?2:/特效|材质/.test(t)?3:/过渡|转场|动画/.test(t)?6:
+ ({'图像生成':1,'界面与交互':7,'平面与品牌':5,'三维与空间':3,'视频与动画':6})[g.group]??art(g)
+}
+const asset=n=>'./ui/'+(typeof n==='number'?'art'+n:n)+'.webp'
+const coverCSS=n=>'#e9edf4 url('+asset(n)+') '+(n==='portal'?'77%':'center')+' center/cover no-repeat'
+const wideArt=g=>({0:'wide0',4:'wide1',1:'wide2',5:'wide2',3:'wide0',7:'wide0',8:'wide1'})[tileArt(g)]||'portal'
+const watchButton=g=>btn('play','播放讲解','Play','primary watch',methodAttr(g),16)
+const stepTime=([,body])=>Math.max(8,Math.ceil(body.length/5.4)+2)
+const totalTime=g=>g.steps.reduce((n,s)=>n+stepTime(s),0)
+const clock=s=>pad(Math.floor(s/60))+':'+pad(Math.floor(s%60))
+const durationButton=g=>g.steps.length?btn('play',clock(totalTime(g)),'Play','duration',methodAttr(g)+' aria-label="播放讲解 '+esc(g.title)+'"',11):''
+function carousel(rs){
+ const i=Math.max(0,rs.findIndex(g=>g.id===slideId)),g=rs[i],n=rs.length
+ const jump=(offset,label,icon)=>ib('slide',label,icon,methodAttr(rs[(i+n+offset)%n]),18)
+ const lead=g.id==='camera-flight'?'拆解前景、中景与远景的运动节奏，用 6 秒做出有纵深的推进镜头。':g.lead
+ const title=g.id==='camera-flight'?'用一张图，<wbr>做出电影感运镜':esc(g.title)
+ return `<section class="feature showcase" aria-label="每日精选" aria-roledescription="轮播" ${methodAttr(g)}>
+ <img fetchpriority="high" class="panorama" src="${asset(wideArt(g))}" alt="">
+ <div class="glints" aria-hidden="true">${Array.from({length:12},(_,i)=>`<i style="left:${52+(i*29)%47}%;bottom:${(i*17)%38}%;animation-delay:-${i*.85}s"></i>`).join('')}</div>
+ 
+ <div class="featurestack"><div class="eyebrow"><b><i aria-hidden="true"><u></u><u></u><u></u><u></u><u></u></i>${date===today()?'今日精选':'往期精选'}</b><span>${esc(g.group)}</span>${g.steps.length?' · '+g.steps.length+' 步实作':''}</div>
+ <div class="featurecopy" aria-live="polite">
+ <h1 class="${g.title.length>16?'long':''}">${title}</h1>
+ <p>${esc(lead)}</p>
+ <div class="featureactions">${g.steps.length?watchButton(g):promptButton(g,'primary')}${btn('begin',g.steps.length?'阅读手册':'阅读要点','BookOpen','glass',methodAttr(g),17)}${pinButton(g)}</div>
+ </div></div>
+ ${n>1?`<div class="pager"><span>${pad(i+1)}<small> / ${pad(n)}</small></span>${jump(-1,'上一条精选','ChevronLeft')}${jump(1,'下一条精选','ChevronRight')}</div>
+ <div class="indicators">${rs.map((r,k)=>btn('slide','','',k===i?'current':'',methodAttr(r)+' aria-label="第 '+(k+1)+' 条精选" aria-pressed="'+(k===i)+'"')).join('')}</div>`:''}</section>`
+}
+function gallery(rows){
+ const used=new Set()
+ return rows.map(g=>{
+  const first=tileArt(g)
+  const backups={'图像生成':[4,1,3,8],'视频与动画':[6,2,4,8],'平面与品牌':[5,1,8],'三维与空间':[0,3,7],'界面与交互':[7,3,5]}
+  const n=[first,...(backups[g.group]||[]),2,4,6,8,5,0,7,3,1].find(n=>!used.has(n))??first
+  used.add(n)
+  return tile(g,n)
+ }).join('')
+}
+function tile(g,n){
+ return `<article class="work" ${methodAttr(g)} data-do="lesson">
+ <div class="still"><img src="${asset(n)}" alt="" loading="lazy">${pinButton(g)}${durationButton(g)}</div>
+ <h3>${btn('lesson',esc(g.title),'','',methodAttr(g))}</h3>
+ <div class="caption">${ic(palette[groups.indexOf(g.group)]||'Sparkles',15)}${esc(g.group)}<i></i>${g.steps.length?g.steps.length+' 步讲解':'归并要点'}${g.read?ic('CircleCheck',15,'done'):''}</div>
+ </article>`
+}
+function dashboard(rs){
+ const head=`<div class="todaybar"><h2>${date===today()?'今日工作台':'往期工作台'}</h2>${dateControl()}<div class="grow"></div>${isLocal?'<button class="localbadge" data-do="login">体验空间 · 登录</button>':''}${btn('prefs','<span>简报偏好</span>','SlidersHorizontal','plain','aria-label="简报偏好"',16)}</div>`
+ if(!rs.length)return head+bookEmpty('这一天还没有合适的方法','可以回到今天，或浏览创作手册。')
+ const possible=available().filter(g=>g.id!==rs[0].id)
+ const other=rs.slice(1),choices=distinct(possible.map(g=>g.group))
+ if(homeTopic&&!choices.includes(homeTopic))homeTopic=''
+ const items=homeTopic?available().filter(g=>g.group===homeTopic):other
+ const topics=['',...choices].slice(0,6).map(v=>btn('topic',esc(v||'全部'),'',homeTopic===v?'active':'','data-key="'+esc(v)+'" aria-pressed="'+(homeTopic===v)+'"')).join('')
+ return head+carousel(rs)+`<div class="explore"><h2>创作灵感</h2><div class="topicstrip">${topics}</div>${btn('allGuides','查看全部'+ic('ChevronRight',15),'','allguides')}</div>
+ <div class="works">${gallery(items)}</div>${items.length?'':bookEmpty('今天的精选已看完','在手册里查看更多方法。')}
+ <section class="planline">${ic('Sparkles',22)}<div><h3>今天想做什么？</h3><p>告诉拾知助手你的素材和目标，把收藏里的方法整理成创作步骤。</p></div>${btn('assistant','制定方案'+ic('ArrowRight',16),'','dark')}</section>`
+}
+
+// Local brief and checklist. Only a deliberate copy or export leaves this page.
+let lastPlan=null,briefText='',checked=new Set()
+function openAssistant(id='',restore=false){
+ active=null
+ const g=guideById(id)
+ if(g){briefText=g.title+'。';lastPlan=null;savedPlanId=''}
+ if(!restore&&!g&&!briefText&&query)briefText=query
+ returnPlan=false
+ show('拾知助手',`<div class="dialogbody agent">
+ <h2>${ic('Sparkles',25)}今天想做什么？</h2>
+ <p class="intro">在本机匹配手册和有效收藏，整理成步骤和提示词。</p>
+ <form id="plan-form"><textarea id="brief" required rows="3" maxlength="600" aria-label="创作目标" placeholder="例如，我有一张咖啡的照片，想做 15 秒的竖屏新品短片…">${esc(briefText)}</textarea>
+ <div><small>本地匹配 · 内容不外发</small><button type="submit" class="dark">生成方案${ic('ArrowRight',16)}</button></div></form>
+ <div class="ideas">${['一张风景图做 6 秒电影感运镜','咖啡新品 15 秒竖屏广告','设计一组音乐节海报','查找我的星标笔记'].map(v=>btn('idea',v,'','','data-key="'+v+'"')).join('')}</div>
+ <div id="response" aria-live="polite"></div></div>`,'planner')
+ if(lastPlan)paintPlan()
+ if(restore&&lastPlan)$('#response').scrollIntoView({block:'start'})
+ else {$('#brief').focus();$('#brief').setSelectionRange(briefText.length,briefText.length)}
+}
+function runBrief(){
+ const value=$('#brief').value.trim()
+ if(!value){$('#brief').focus();return}
+ savedPlanId='';briefText=value
+ lastPlan=planBrief(value,available(),activeRows().filter(r=>canRecommend(r)&&!isPlan(r)))
+ checked.clear()
+ paintPlan()
+ $('#response').scrollIntoView({block:'start',behavior:reduced.matches?'instant':'smooth'})
+}
+function paintPlan(){
+ const p=lastPlan
+ returnPlan=true
+ $('#response').innerHTML=`<h3>${esc(p.title)}</h3><p>${esc(p.intro)}</p>
+ <ol>${p.tasks.map((task,i)=>{
+ const g=guideById(task.guideId)
+ return `<li><label><input type="checkbox" value="${i}" ${checked.has(i)?'checked':''}><b>${esc(task.name)}</b></label><p>${esc(task.detail)}</p>${g&&!g.hidden?btn('lesson',esc(g.title)+ic('ArrowUpRight',14),'BookOpen','textbtn',methodAttr(g),14):''}</li>`
+ }).join('')}</ol>
+ ${p.refs.length?'<details><summary>匹配的收藏 · '+p.refs.length+'</summary>'+p.refs.map(id=>one(id)?btn('open',esc(label(one(id))),'FileText','textbtn',keyId(id)+' data-path="1"'):'').join('')+'</details>':''}
+ <div class="planoutput"><h4>可直接使用的提示词</h4><textarea maxlength="30000" id="planprompt" aria-label="调整提示词" rows="6">${esc(p.prompt)}</textarea>
+ <div class="smallrow planbuttons">${btn('copyPlan','复制提示词','Copy','primary')}${btn('storePlan',savedPlanId?'更新方案':'保存方案','Bookmark','soft')}${ib('savePlan','导出方案','Download','',17)}</div></div>`
+ $('#response').onchange=e=>{if(e.target.type==='checkbox')checked[e.target.checked?'add':'delete'](+e.target.value)}
+ $('#planprompt').oninput=e=>{p.prompt=e.target.value}
+}
+async function copyPlan(){
+ try{await navigator.clipboard.writeText(lastPlan.prompt);toast('提示词已复制')}
+ catch{$('#planprompt').select();toast('已选中提示词，请用系统复制')}
+}
+function savePlan(){
+ const p=lastPlan
+ download('拾知-创作方案-'+today()+'.md',['# '+p.title,briefText,p.intro,...p.tasks.map((s,i)=>'- ['+(checked.has(i)?'x':' ')+'] '+s.name+'\n\n  '+s.detail),'## 提示词',p.prompt].join('\n\n'))
+}
+
+
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+let disposePlayer=null
+function stopPlayer(){if(disposePlayer){disposePlayer();disposePlayer=null}}
+function playLesson(id){
+ const g=guideById(id)
+ if(!g?.steps.length)return
+ active=null
+ const total=totalTime(g),times=[0]
+ g.steps.forEach(s=>times.push(times.at(-1)+stepTime(s)))
+ show(g.title,`<div class="playergrid">
+ <div class="theatre">
+ <canvas width="960" height="540" role="img" aria-label="${esc(g.title)}的分步动画"></canvas>
+ <div class="controls"><input id="timeline" aria-label="讲解进度" type="range" step="0.05" min="0" max="${total}" value="0">
+ <div>${ib('skipBack','上一步','ChevronLeft','','19') }<button type="button" id="toggle"></button>${ib('skipNext','下一步','ChevronRight','','19')}<output id="elapsed"></output>
+ <button type="button" id="readAloud" hidden>朗读</button><button id="speed" type="button" aria-label="调整播放速度">1×</button></div></div>
+ </div>
+ <div class="playtext">
+ <div class="sceneLabel">${ic('ListVideo',17)}动态讲解<span id="sceneCount"></span></div>
+ <div class="scenesteps">${g.steps.map(([a],i)=>`<button data-part="${i}" aria-label="第 ${i+1} 步 ${esc(a)}">${pad(i+1)}</button>`).join('')}</div>
+ <div id="caption" aria-live="polite"></div>
+ </div></div>
+ <div class="dialogfoot">${btn('lesson','阅读手册','BookOpen','plain',methodAttr(g),16)}<div class="grow"></div>${btn('assistant','定制方案','Sparkles','soft',methodAttr(g),16)}${promptButton(g,'primary')}</div>`,'player')
+ const canvas=modal.querySelector('canvas'),ctx=canvas.getContext('2d'),slider=$('#timeline'),toggle=$('#toggle'),voice=$('#readAloud'),speed=$('#speed'),prev=modal.querySelector('[data-do=skipBack]'),next=modal.querySelector('[data-do=skipNext]')
+ const parts=$$('[data-part]'),caption=$('#caption'),elapsed=$('#elapsed'),synth=window.speechSynthesis
+ let frame=0,last=0,at=0,section=-1,playing=!reduced.matches,rate=1,speaking=false,localVoice,said=false
+ function detectVoice(){
+  localVoice=synth?.getVoices().find(v=>v.localService&&/^zh[-_](CN|Hans)/i.test(v.lang))
+  voice.hidden=!localVoice
+ }
+ function silence(){if(said){synth?.cancel();said=false}}
+ function narrate(){
+  silence()
+  if(!playing||!speaking||!localVoice)return
+  const utter=new SpeechSynthesisUtterance(g.steps[section].join('。'))
+  utter.voice=localVoice;utter.lang=localVoice.lang;utter.rate=rate
+  said=true;synth.speak(utter)
+ }
+ detectVoice()
+ synth?.addEventListener('voiceschanged',detectVoice)
+ voice.onclick=()=>{speaking=!speaking;voice.textContent=speaking?'关闭朗读':'朗读';voice.setAttribute('aria-pressed',speaking);narrate()}
+ function draw(){
+  let i=times.findIndex(x=>x>at)-1
+  if(i<0)i=g.steps.length-1
+  if(i!==section){
+   section=i
+   parts.forEach((b,j)=>b.setAttribute('aria-current',j===i?'step':'false'))
+   $('#sceneCount').textContent=pad(i+1)+' / '+pad(g.steps.length)
+   caption.innerHTML='<h3>'+esc(g.steps[i][0])+'</h3><p>'+esc(g.steps[i][1])+'</p>'
+   prev.disabled=i===0&&at===0;next.disabled=i===g.steps.length-1
+   narrate()
+  }
+  prev.disabled=at===0
+  const t=(at-times[i])/(times[i+1]-times[i])
+  if(ctx){
+   const width=canvas.width,height=canvas.height
+   ctx.save()
+   if(g.id==='camera-flight')drawFlight(ctx,width,height,i,t)
+   else drawScene(ctx,width,height,g,i,t)
+   ctx.restore()
+  }
+  slider.value=at;slider.style.setProperty('--played',100*at/total+'%')
+  const time=clock(at)+' / '+clock(total)
+  if(elapsed.textContent!==time){elapsed.textContent=time;slider.setAttribute('aria-valuetext',time)}
+ }
+ function tick(now){
+  if(!playing)return
+  at=Math.min(total,at+(last?Math.min(.13,(now-last)/1000):0)*rate)
+  last=now;draw()
+  if(at>=total){setPlayback(false);return}
+  frame=requestAnimationFrame(tick)
+ }
+ function setPlayback(on){
+  cancelAnimationFrame(frame)
+  playing=on
+  if(playing&&at>=total){at=0;section=-1}
+  last=0
+  toggle.innerHTML=playing?'<i></i><i></i>':ic(at>=total?'RotateCcw':'Play',18)
+  toggle.setAttribute('aria-label',playing?'暂停':at>=total?'重播':'播放')
+  if(!playing)silence()
+  else {if(section>=0)narrate();frame=requestAnimationFrame(tick)}
+ }
+ function seek(value){
+  at=Math.max(0,Math.min(total,value));last=0
+  draw()
+  if(at>=total||!playing)setPlayback(false)
+ }
+ toggle.onclick=()=>setPlayback(!playing)
+ prev.onclick=()=>seek(times[Math.max(0,section-1)])
+ next.onclick=()=>seek(times[section+1])
+ slider.oninput=()=>seek(+slider.value)
+ parts.forEach((el,i)=>el.onclick=()=>seek(times[i]))
+ speed.onclick=()=>{rate=({1:1.25,1.25:1.5,1.5:2,2:.75,.75:1})[rate];speed.textContent=rate+'×';narrate()}
+ function keys(e){
+  if(e.key===' '&&!e.target.closest('button')){e.preventDefault();toggle.click()}
+  if(e.target!==slider&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();seek(at+(e.key==='ArrowLeft'?-3:3))}
+ }
+ function visibility(){if(document.hidden)setPlayback(false)}
+ document.addEventListener('visibilitychange',visibility)
+ modal.addEventListener('keydown',keys)
+ disposePlayer=()=>{
+  cancelAnimationFrame(frame);silence()
+  synth?.removeEventListener('voiceschanged',detectVoice)
+  modal.removeEventListener('keydown',keys)
+  document.removeEventListener('visibilitychange',visibility)
+ }
+ draw();setPlayback(playing);toggle.focus({preventScroll:true})
+}
+
+
+// Save plans as ordinary workspace records. Validate imported checklist metadata
+// before making it interactive, including data from older JSON backups.
+function isPlan(row){
+ const p=row?.plan
+ return !!p&&p.version===1&&typeof p.goal==='string'&&typeof p.title==='string'&&
+  Array.isArray(p.tasks)&&p.tasks.length<=30&&p.tasks.every(t=>typeof t?.name==='string'&&typeof t.detail==='string'&&typeof t.guideId==='string')&&
+  Array.isArray(p.checked)&&p.checked.every(Number.isInteger)&&Array.isArray(p.refs)&&p.refs.every(x=>typeof x==='string')
+}
+let savedPlanId=''
+function storePlan(){
+ if(!lastPlan)return
+ const p=lastPlan,old=one(savedPlanId)
+ if(old?.deleted){toast('这个方案已在回收站中，请先恢复。');return}
+ const plan={version:1,title:p.title,goal:briefText,tasks:p.tasks,refs:p.refs,checked:[...checked]}
+ const rec=normalize({title:old?.title||briefText.slice(0,54),summary:p.intro,source:'other',author:'拾知助手',body:p.prompt,tags:['创作方案'],url:''},old)
+ rec.plan=plan;rec.folder='我的方案';rec.ai=true
+ rec.points=p.tasks.map((t,i)=>(checked.has(i)?'☑ ':'☐ ')+t.name+'　'+t.detail)
+ const match=state.items.find(x=>x.id!==rec.id&&InboxIO.key(x)===InboxIO.key(rec))
+ if(match){toast('已有相同的方案，可到「我的方案」或回收站查看。');return}
+ if(old)Object.assign(old,rec)
+ else state.items.unshift(rec)
+ savedPlanId=rec.id
+ persist();render()
+ const b=$('[data-do=storePlan]')
+ b.innerHTML=ic('Check',16)+'已保存'
+ setTimeout(()=>{if(b.isConnected)b.innerHTML=ic('Bookmark',16)+'更新方案'},1400)
+ toast(isLocal?'已存入本机「我的方案」':'已存入「我的方案」，可在同步完成后跨设备继续')
+}
+function resumePlan(id){
+ const r=one(id)
+ if(!isPlan(r))return
+ const p=r.plan
+ checked=new Set(p.checked);briefText=p.goal;savedPlanId=r.id
+ lastPlan={title:p.title,intro:r.summary,tasks:structuredClone(p.tasks),prompt:r.body,refs:p.refs.filter(x=>one(x)&&canRecommend(one(x)))}
+ openAssistant('',true)
+}
+
+
 function drawTop(){
- topbar.innerHTML=ib('menu','展开或收起侧栏','PanelLeft','','19','menu-toggle')+`<div class="find">${ic('Search',17)}<input id="q" type="search" placeholder="搜索收藏、作者、标签" aria-label="搜索全部收藏" autocomplete="off"><kbd>⌘ K</kbd></div><div class="grow"></div>`+
- btn('sync','','','syncbtn','data-cloud aria-live="polite"')+btn('export','<span>'+(view==='today'?'导出简报':'导出收藏')+'</span>','Download','plain top-export','aria-label="导出"')+btn('add','添加收藏','Plus','primary', '',18)
+ topbar.innerHTML=ib('menu','展开或收起侧栏','PanelLeft','','20','menu-toggle')+`<div class="find">${ic('Search',18)}<input id="q" type="search" aria-label="搜索" autocomplete="off"><kbd>${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl'} K</kbd></div><div class="grow"></div>`+
+ (isLocal?btn('login','<span>登录云空间</span>','CloudCheck','cloudgate','aria-label="登录云空间"',18):btn('sync','','','syncbtn','data-cloud aria-live="polite"'))+
+ btn('export','<span>导出</span>','Download','plain top-export','aria-label="导出" title="导出当前页面"',18)+
+ btn('assistant','<span>拾知助手</span>','Sparkles','ask','aria-label="拾知助手"',18)+btn('add','<span>添加收藏</span>','Plus','primary','aria-label="添加收藏"',18)
  $('#q').value=query
 }
 function renderSidebar(){
@@ -1557,14 +1834,16 @@ function renderSidebar(){
  const items=activeRows(),nav=(key,name,icon,num)=>`<button data-do="nav" data-key="${esc(key)}" class="navitem ${(!query||key==='aging')&&(view===key||view==='guide'&&bookGroup===key)?'on':''}">${icon}<span>${esc(name)}</span>${num!==undefined?'<small>'+num+'</small>':''}</button>`
  side.innerHTML=`<div class="brand"><svg width="32" height="34" viewBox="0 0 36 36" aria-hidden="true"><path fill="#ff8750" d="M3 8.5Q3 7 4.8 7.8L18 14v19L4.6 26.3A3 3 0 0 1 3 23.6Z"/><path fill="#f45221" d="M33 8.5Q33 7 31.2 7.8L18 14v19l13.4-6.7a3 3 0 0 0 1.6-2.7Z"/><path fill="#ff6327" d="M7 5.2 16 1a4 4 0 0 1 3.4 0L29 5.2l-11 5.2Z"/><path fill="white" d="m24 11.2 4-1.9v11l-2-1-2 3Z"/></svg><b>拾知</b><span class="brandline"></span><span>AI 工作台</span>${ib('menu','关闭侧栏','X','','18','mobile-close')}</div>
  <div class="navscroll"><nav aria-label="工作台">
- ${nav('today','每日简报',ic('Sun',19))}${nav('guide','创作手册',ic('BookOpen',19),available().length)}
- ${nav('all','原始收藏',ic('LibraryBig',19),items.length)}
+ ${nav('today','今日工作台',ic('LayoutGrid',19))}${nav('guide','创作手册',ic('BookOpen',19),available().length)}
+ ${nav('all','灵感收藏',ic('LibraryBig',19),items.length)}
  ${nav('star','我的星标',ic('Star',19),items.filter(x=>x.starred).length+available().filter(g=>g.starred).length)}
  ${nav('topics','能力地图',ic('Layers3',19))}
  ${nav('aging','时效管理',ic('CalendarClock',19),listed().length-items.length)}
  </nav><section><h4>内容来源</h4>${Object.entries(sourceNames).map(([k,v])=>{let count=items.filter(r=>r.source===k).length;return k==='other'&&!count?'':nav(k,v,logo(k),count)}).join('')}</section>
- <section><h4>手册主题</h4>${groups.map((name,i)=>nav(name,name,'<i class="dot" style="background:'+color[i]+'"></i>',available().filter(r=>r.group===name).length)).join('')}</section></div>
- <footer><button data-do="prefs" class="profile"><span class="avatar"></span><span><b>${esc(prefs().name||'我的工作台')}</b><small>个人云空间</small></span>${ic('Settings',18)}</button></footer>`
+ <section class="shortcuts"><h4>快捷操作</h4>
+ ${nav('plans','我的方案',ic('WandSparkles'),items.filter(isPlan).length)}${btn('backup','备份数据','HardDrive','navitem')}
+ <a class="navitem" href="./about/" target="_blank" rel="noopener">${ic('Info')}关于拾知${ic('ArrowUpRight',14)}</a></section></div>
+ <footer><button data-do="prefs" class="profile"><span class="avatar"></span><span><b>${esc(prefs().name||'我的工作台')}</b><small>${isLocal?'示例内容 · 存在本机':'个人云空间'}</small></span>${ic('Settings',18)}</button></footer>`
 }
 const distinct=a=>[...new Set(a)]
 const grid=()=>prefs().layout==='grid'
@@ -1573,11 +1852,11 @@ function meta(r){
  return `<div class="meta">${logo(r.source)}<span>${sourceNames[r.source]}</span>${r.author?'<i></i><span class="author">'+esc(r.author)+'</span>':''}<i></i><span>${dateSaved(r)}</span></div>`
 }
 function article(r){
- const artId=art(r), taglist=distinct([getGroup(r),...r.tags.filter(t=>t!=='AI'&&t!==getGroup(r))]).slice(0,3)
- return `<article class="row ${r.read?'read':''}" data-do="open" ${keyId(r.id)}>
- <div class="thumb pic p${artId}">${r.duration?`<span>${ic('Play',10)}${esc(r.duration)}</span>`:''}</div>
+ const artId=tileArt(r.guideId?guideById(r.guideId)||r:r), taglist=distinct([getGroup(r),...r.tags.filter(t=>t!=='AI'&&t!==getGroup(r))]).slice(0,3)
+ return `<article class="row ${r.read?'read':''}" data-do="${isPlan(r)&&view==='plans'?'resumePlan':'open'}" ${keyId(r.id)}>
+ <div class="thumb pic" style="background:${coverCSS(artId)}">${r.duration?`<span>${ic('Play',10)}${esc(r.duration)}</span>`:''}</div>
  <div class="rowtext"><div class="rowhead">${meta(r)}<div class="rowactions">${ib('star',r.starred?'取消星标':'加星标','Star',keyId(r.id),18,r.starred?'gold':'')}${ib('more','更多操作','Ellipsis',keyId(r.id),19)}</div></div>
- <h3><button data-do="open" ${keyId(r.id)}>${esc(label(r))}</button>${r.read?ic('CircleCheck',15,'done'):''}</h3>
+ <h3><button data-do="${isPlan(r)&&view==='plans'?'resumePlan':'open'}" ${keyId(r.id)}>${esc(label(r))}</button>${r.read?ic('CircleCheck',15,'done'):''}</h3>
  ${r.summary?`<p>${esc(r.summary)}</p>`:''}
  <div class="chips">${timeBadge(r)}${taglist.map((tag,i)=>btn(i?'tag':'nav',esc(tag),'','chip','data-key="'+esc(tag)+'"')).join('')}${!r.summary?btn('edit','待补充','','chip pending',keyId(r.id)):''}</div>
  ${view==='aging'?timeControls(r,true):''}</div></article>`
@@ -1585,8 +1864,12 @@ function article(r){
 function sectionList(rows){
  seq=rows.map(r=>r.id)
  const managing=view==='aging'
- const title=managing?'时效管理':query?'搜索结果':({all:'原始收藏',star:'我的星标',trash:'回收站',...sourceNames}[view]||view)
+ const title=managing?'时效管理':query?'搜索结果':({all:'灵感收藏',plans:'我的方案',star:'我的星标',trash:'回收站',...sourceNames}[view]||view)
  let html=`<div class="sectionbar"><h2>${esc(title)}${managing?'':'<span>'+rows.length+'</span>'}</h2>${toolbar()}</div>`
+ if(view==='plans'&&!query){
+  html+='<div class="planshead"><span>打开方案继续勾选步骤，修改后点击「更新方案」。</span>'+btn('newPlan','新建方案','Sparkles','primary')+'</div>'
+  if(!rows.length&&filter==='全部')return html+'<section class="empty">'+ic('WandSparkles',38)+'<h3>保存你的第一份创作方案</h3><p>输入目标，生成方案后点击「保存方案」，下次从这里继续。</p></section>'
+ }
  if(!managing&&query){
   let hits=Studio.search(available(),query,SEED.areas)
   if(hits.length)html+='<div class="crossmatch">'+btn('guideSearch','查看创作方法 · '+esc(hits[0].title),'BookOpen','textbtn')+'</div>'
@@ -1626,8 +1909,9 @@ function matchesQuery(r){
 function libraryRows(){
  if(view==='aging')return listed().filter(r=>statusOf(r).status===ageTab&&matchesQuery(r)).sort((a,b)=>Number(!!b.visibility)-Number(!!a.visibility)||new Date(b.savedAt)-new Date(a.savedAt))
  let items=activeRows().filter(r=>{
+  if(view==='plans'&&!isPlan(r))return false
   if(query){if(!matchesQuery(r))return false}
-  else if(view==='star'?!r.starred:view!=='all'&&view!==r.source&&view!==getGroup(r))return false
+  else if(view==='plans'?false:view==='star'?!r.starred:view!=='all'&&view!==r.source&&view!==getGroup(r))return false
   if(folder&&r.folder!==folder||category&&getGroup(r)!==category)return false
   return filter==='全部'||filter==='已读'&&r.read||filter==='未读'&&!r.read||filter==='有摘要'&&r.summary||filter==='待补充'&&!r.summary||filter==='有笔记'&&r.note
  })
@@ -1651,10 +1935,11 @@ function topicsView(){
 }
 function render(){
  renderSidebar()
+ paintSync()
  let mode=bookMode()
  $('.top-export span').textContent=view==='topics'&&!query?'导出手册':mode?(query?'导出方法':view==='today'?'导出简报':'导出手册'):(filter!=='全部'||folder||category||query||!['all','topics'].includes(view))?'导出结果':'导出收藏'
  $('#q').value=query
- $('#q').placeholder=view==='aging'?'搜索时效管理中的收藏':mode||view==='topics'?(innerWidth<560?'搜做法或工具':'搜做法，如换背景、分镜、海报'):'搜索收藏、作者、标签'
+ $('#q').placeholder=view==='aging'?'搜索时效管理中的收藏':mode||view==='topics'?(innerWidth<560?'搜索方法':'搜索创作方法、工具或主题'):'搜索收藏、作者、标签'
  $('#q').setAttribute('aria-label',$('#q').placeholder)
  main.classList.toggle('managing',view==='aging')
  if(mode)main.innerHTML=bookPage()
@@ -1663,11 +1948,12 @@ function render(){
  if(volatile)main.insertAdjacentHTML('afterbegin','<div class="notice">浏览器暂时无法保存，更改后请导出备份。</div>')
 }
 function navigate(k,term=''){
- bookFilter='全部';bookGroup=''
+ slideId='';homeTopic='';bookFilter='全部';bookGroup=''
  if(k==='aging')ageTab=term||listed().some(r=>!visible(r))?'hidden':'check'
  view=k;folder='';category='';filter='全部';query=term;nShown=36;sort='最近收藏';document.body.classList.remove('menu-open');window.scrollTo(0,0);render()
 }
 function show(title,html,cl=''){
+ stopPlayer()
  modal.className=cl
  modal.innerHTML=`<div class="dialoghead"><h2 id="dt">${esc(title)}</h2>${ib('close','关闭','X')}</div>`+html
  modal.setAttribute('aria-labelledby','dt')
@@ -1685,9 +1971,9 @@ function detail(id){
  const suggested=!methods.length&&canRecommend(r)?Studio.search(available(),r.title,SEED.areas).slice(0,2):[]
  const ext=(url,text)=>web(url)?`<a class="out" target="_blank" rel="noopener noreferrer" href="${esc(web(url))}">${esc(text)} ${ic('ExternalLink',16)}</a>`:''
  show(idx>=0?'阅读 '+(idx+1)+' / '+seq.length:'收藏详情',`
- <div class="dialogbody reading">${meta(r)}
+ <div class="dialogbody reading">${returnPlan?btn('planBack','返回创作方案','ArrowLeft','textbtn'):''}${meta(r)}
  <h1>${esc(label(r))}</h1>
- <div class="detail-actions">${ext(r.url,r.source==='bili'?'打开原视频'+(r.duration?' · '+r.duration:''):'打开原文')}${ib('star',r.starred?'取消星标':'加星标','Star',keyId(id),19,r.starred?'gold':'')}${ib('edit','编辑收藏','Pencil',keyId(id))}${ib('remove','移到回收站','Trash2',keyId(id))}</div>
+ <div class="detail-actions">${isPlan(r)?btn('resumePlan','继续创作','Sparkles','soft',keyId(id)):''}${ext(r.url,r.source==='bili'?'打开原视频'+(r.duration?' · '+r.duration:''):'打开原文')}${ib('star',r.starred?'取消星标':'加星标','Star',keyId(id),19,r.starred?'gold':'')}${ib('edit','编辑收藏','Pencil',keyId(id))}${ib('remove','移到回收站','Trash2',keyId(id))}</div>
  ${r.shortTitle?`<p class="original">原标题　${esc(r.title)}</p>`:''}
  <div class="detailchips">${timeBadge(r)}${[getGroup(r),...r.tags,r.folder].filter(Boolean).map(t=>'<span class="chip">'+esc(t)+'</span>').join('')}</div>
  ${timeControls(r)}
@@ -1750,6 +2036,7 @@ function normalize(raw,old={},backup=false){
  let result={...old,...input,topic:groups.includes(g)?'图像与视频':g,group:groups.includes(g)?g:'',tags:input.tags.length?input.tags:d.tags,ai:d.ai,summary:summary||d.summary,kind:same?old.kind:summary?'手动':'摘录',points:same?old.points:summary?[]:d.points,id:old.id||crypto.randomUUID(),savedAt:old.savedAt||(Number.isFinite(Date.parse(raw.savedAt))?new Date(raw.savedAt).toISOString():new Date().toISOString())}
  if(!same){delete result.shortTitle;delete result.reference}
  if(backup){
+  if(isPlan(raw))result.plan=structuredClone(raw.plan)
   if(['keep','hide'].includes(raw.visibility))result.visibility=raw.visibility
   for(let key of ['shortTitle','note','folder','duration'])result[key]=str(raw[key])
   for(let key of ['starred','read','approx','deleted'])result[key]=raw[key]===true
@@ -1767,7 +2054,7 @@ function saveForm(form){
  const same=state.items.find(r=>r.id!==id&&InboxIO.key(r)===InboxIO.key(rec))
  if(same){toast(same.deleted?'回收站已有这条收藏，请恢复':'已收藏这条内容，请编辑已有记录');return}
  if(old)Object.assign(old,rec);else state.items.unshift(rec)
- close();date=today();updated();if(!old){const integrated=available().find(g=>g.extraIDs.includes(rec.id));navigate(integrated?'guide':'all');if(integrated)readLesson(integrated.id)}
+ close();date=today();delete state.editions[date];slideId='';updated();if(!old){const integrated=available().find(g=>g.extraIDs.includes(rec.id));navigate(integrated?'guide':'all');if(integrated)readLesson(integrated.id)}
  toast(!visible(rec)?'已保存，按时效规则移入「已隐藏」':rec.summary?'已保存收藏和摘要':'已保存，补充正文后可提取摘要')
 }
 function add(text=''){
@@ -1775,7 +2062,7 @@ function add(text=''){
  show('添加收藏',`<div class="dialogbody fields"><div class="choice">${btn('add','粘贴导入','ClipboardPaste','selected')}${btn('edit','手动填写','Pencil')}</div>
  <label class="field">分享文字、链接或正文<textarea id="paste" rows="7" autofocus placeholder="粘贴小红书笔记、B 站简介、公众号正文、X 帖子或采集助手复制的内容。多篇正文之间用单独一行 --- 分隔。">${esc(text)}</textarea></label>
  <label id="filebox">${ic('FileUp',23)}<b>导入收藏或旧版备份</b><small>JSON、CSV、TSV、TXT、Markdown、HTML 书签</small><input type="file" id="upload" accept=".json,.csv,.tsv,.txt,.md,.html,.htm" multiple></label>
- <small>正文会在浏览器内归并、去重，收藏将同步到私人云空间。首次迁移可在这里上传旧版「导出备份」生成的 JSON。</small>
+ <small>${isLocal?'本机体验空间只保存在当前浏览器。如需多端同步，请先登录云空间再添加收藏。':'正文在浏览器内归并、去重。收藏同步到私人云空间。也可在此上传旧版 JSON 备份。'}</small>
  <details><summary>如何从平台收藏夹批量导入？</summary><p>在 Chrome 扩展管理中加载随附的 collector 文件夹。在已登录的收藏页打开「拾知 · AI 收藏助手」，选择「本页列表」，勾选需要的内容后复制并粘贴到这里。微信文章可先用浏览器打开，或直接复制正文。</p></details>
  </div><div class="dialogfoot">${btn('close','取消','','soft')}${btn('preview','预览导入','','primary')}</div>`)
 }
@@ -1789,7 +2076,7 @@ function preview(batch){
   try{let obj=JSON.parse(batch[0].text);if(obj.format==='shizhi-1'&&Array.isArray(obj.items)&&obj.items.every(x=>x&&typeof x==='object'))restore=obj}catch{}
  }
  if(restore){
-  show('导入拾知备份',`<div class="dialogbody"><p>备份含 ${restore.items.length} 条记录。「迁移到云端」会合并已有收藏、笔记、星标、时效和进度。仅需迁移一次。「恢复并替换」会替换云端现有数据并同步至所有设备，替换前会下载当前备份。</p></div><div class="dialogfoot">${btn('restore','恢复并替换','','soft')}${btn('merge','仅合并新收藏','','soft')}${btn('migrate','迁移到云端','','primary')}</div>`);return
+  show('导入拾知备份',`<div class="dialogbody"><p>备份含 ${restore.items.length} 条记录。「合并全部」会合并收藏、笔记、星标、时效和进度。「恢复并替换」会替换${isLocal?"本机":"云端所有设备的"}现有数据，替换前会下载当前备份。</p></div><div class="dialogfoot">${btn('restore','恢复并替换','','soft')}${btn('merge','仅合并新收藏','','soft')}${btn('migrate','合并全部','','primary')}</div>`);return
  }
  let raw=batch.flatMap(f=>InboxIO.parse(f.text,f.name))
  if(!raw.length){toast('没有识别到收藏，请检查文件或粘贴正文');return}
@@ -1815,7 +2102,7 @@ function selection(){
 function confirmImport(){
  let rows=staged.filter(r=>r.ok)
  for(let {rec,existing} of rows)if(existing)Object.assign(one(rec.id),rec);else state.items.push(rec)
- close();date=today();updated();const added=rows.some(({rec})=>available().some(g=>g.extraIDs.includes(rec.id)))
+ close();date=today();delete state.editions[date];slideId='';updated();const added=rows.some(({rec})=>available().some(g=>g.extraIDs.includes(rec.id)))
  navigate(added?'guide':'all');if(added){bookFilter='新增摘编';render()}
  const hidden=rows.filter(x=>!visible(x.rec)).length
  toast('已整理 '+rows.length+' 条收藏，其中 '+rows.filter(x=>x.rec.summary).length+' 条有摘要'+(hidden?'，按时效隐藏 '+hidden+' 条':''));staged=[]
@@ -1826,9 +2113,10 @@ function backupLoad(merge,migrate=false){
  for(let r of restore.items){
   const x=normalize({...r,category:r.group||r.topic}, {},true),k=InboxIO.key(x)
   if(!k||keys.has(k)||merge&&x.deleted)continue
-  const seed=SEED.rows.find(item=>item.url===x.url)
+  const seed=SEED.rows.find(item=>x.url?item.url===x.url:item.id===r.id)
   if(seed&&!rows.some(v=>v.id===seed.id)){
    x.id=seed.id
+   if(isLocal&&seed.guideId)x.guideId=seed.guideId
    if(migrate&&Object.keys(seed).every(f=>JSON.stringify(r[f])===JSON.stringify(seed[f]))){
     // Do not reclassify or trim any untouched seed material when replaying an older backup.
     const exact=structuredClone(seed)
@@ -1871,9 +2159,9 @@ function options(){
  <small>按本地日期精选创作方法，优先关注主题、新增摘编、常用和未读方法，尽量避开前两天的推荐。未打开工作台的往期会按当前条件回算。</small>
  <label class="field">时效筛选${timingMode()}</label>
  <small>仅加标签时，可能过时的内容仍在收藏列表。已隐藏与待核实的收藏均不进入简报。可在「时效管理」中调整单条收藏。</small>
- <div class="sync-info"><b>个人云空间</b><span id="syncInfo">${esc(lastFailure||statusText)}</span>
+ <div class="sync-info">${isLocal?`<b>本机体验空间</b><span id="syncInfo">${esc(lastFailure||statusText)}</span><small>当前浏览器单独保存示例、收藏和笔记。登录后会进入独立的私人云空间，本机数据不会自动上传。</small><div class="actions">${btn('login','登录云空间','CloudCheck','textbtn')}${btn('address','复制网址','Copy','textbtn')}</div>`:`<b>个人云空间</b><span id="syncInfo">${esc(lastFailure||statusText)}</span>
  <small>在 Mac、Windows 和手机上使用同一个网址，用仅授权给 shizhi-data 的令牌登录。收藏、笔记、阅读进度和偏好会自动同步。离线改动暂存在此设备。内容修改会在私有仓库中保留版本记录。</small>
- <div class="actions">${btn('sync','立即同步','RefreshCcw','textbtn')}${btn('address','复制网址','Copy','textbtn')}<button type="button" data-do="logout" class="textbtn">退出登录</button></div></div>
+ <div class="actions">${btn('sync','立即同步','RefreshCcw','textbtn')}${btn('address','复制网址','Copy','textbtn')}<button type="button" data-do="logout" class="textbtn">退出登录</button></div>`}</div>
  <div class="smallrow">${btn('backup','导出备份','FileJson','soft')}${btn('add','迁移旧版备份','Upload','soft')}${btn('trash','回收站 · '+state.items.filter(r=>r.deleted).length,'Trash2','soft')}</div>
  </div><div class="dialogfoot">${btn('close','取消','','soft')}<button class="primary" type="submit">保存设置</button></div></form>`)
 }
@@ -1909,6 +2197,20 @@ document.addEventListener('click',async e=>{
  let {do:act,id,key}=el.dataset
  switch(act){
  case 'close':close();break
+ case 'assistant':document.body.classList.remove('menu-open');openAssistant(id);break
+ case 'idea':$('#brief').value=key;runBrief();break
+ case 'copyPlan':await copyPlan();break
+ case 'savePlan':savePlan();break
+ case 'storePlan':storePlan();break
+ case 'resumePlan':resumePlan(id);break
+ case 'newPlan':lastPlan=null;briefText='';savedPlanId='';openAssistant();break
+ case 'planBack':openAssistant('',true);break
+ case 'play':playLesson(id);break
+ case 'slide':slideId=id;render();break
+ case 'topic':{
+  const left=$('.topicstrip').scrollLeft;homeTopic=key;render();$('.topicstrip').scrollLeft=left;break
+ }
+ case 'allGuides':navigate('guide');break
  case 'menu':document.body.classList.toggle(innerWidth<900?'menu-open':'collapsed');break
  case 'nav':if(groups.includes(key)&&el.closest('aside')){navigate('guide');bookGroup=key;render()}else navigate(key);break
  case 'tag':if(view==='aging')view='all';query=key;folder='';category='';filter='全部';render();window.scrollTo(0,0);break
@@ -1922,7 +2224,7 @@ document.addEventListener('click',async e=>{
  case 'prompt':case 'copyLesson':await copyGuide(id,act,el);break
  case 'starExport':saveBook(available().filter(g=>g.starred),'常用方法');break
  case 'guideExport':saveBook([guideById(id)],guideById(id).title);break
- case 'prev':case 'next':case 'now':date=act==='now'?today():shift(date,act==='prev'?-1:1);render();break
+ case 'prev':case 'next':case 'now':slideId='';date=act==='now'?today():shift(date,act==='prev'?-1:1);render();break
  case 'list':case 'grid':prefs().layout=act;persist();render();break
  case 'filter':filter=key;nShown=36;render();break
  case 'moreRows':nShown+=36;render();break
@@ -1968,18 +2270,19 @@ document.addEventListener('change',e=>{
   prefs().aging=el.value;ageTab=el.value==='label'?'check':'hidden';nShown=36;updated()
   toast(el.value==='label'?'已改为仅加标签，手动隐藏仍然生效':'已恢复自动隐藏')
  }
- if(el.id==='date'&&el.value&&el.value<=today()){date=el.value;render()}
+ if(el.id==='date'&&el.value&&el.value<=today()){slideId='';date=el.value;render()}
  if(el.id==='upload'&&el.files.length)files(el.files)
  if(el.hasAttribute('data-preview')){staged[Number(el.dataset.preview)].ok=el.checked;selection()}
 })
 modal.addEventListener('submit',e=>{
  e.preventDefault()
+ if(e.target.id==='plan-form')return runBrief()
  if(e.target.id==='editor')return saveForm(e.target)
  const fd=new FormData(e.target)
  state.preferences={...prefs(),aging:fd.get('aging'),name:fd.get('name').trim(),interests:fd.getAll('interest'),limit:Number(fd.get('limit'))}
- close();date=today();updated();toast('已更新简报偏好')
+ close();date=today();delete state.editions[date];slideId='';updated();toast('已更新简报偏好')
 })
-modal.addEventListener('close',()=>{active=null;render()})
+modal.addEventListener('close',()=>{stopPlayer();active=null;returnPlan=false;render()})
 modal.addEventListener('click',e=>{if(e.target===modal){let b=modal.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)close()}})
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){document.body.classList.remove('menu-open');if(!modal.open&&query){query='';render()}}
