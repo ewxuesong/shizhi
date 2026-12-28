@@ -5,21 +5,27 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self' data:; style-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#fffcf6">
-  <title>拾知 · AI 创作者的个人知识工作台</title>
-  <meta name="description" content="把散落在小红书、B 站、微信公众号和 X 的收藏整理成创作手册。体验拾知如何归并同类内容、挑选每日重点、筛选过时信息。">
+  <meta name="theme-color" content="#fffdf9">
+  <title>拾知 · AI 创作者的个人创作工作台</title>
+  <meta name="description" content="用拾知把小红书、B 站、公众号和 X 的收藏整理成创作方案。试着勾选素材、合并同类方法，带走分镜、操作步骤和提示词。">
   <link rel="canonical" href="https://ewxuesong.github.io/shizhi/about/">
-  <meta property="og:title" content="拾知 · 把零散收藏，变成创作手册">
-  <meta property="og:description" content="从三条收藏到一篇创作方法，试试拾知的整理过程。">
-  <meta property="og:image" content="https://ewxuesong.github.io/shizhi/about/book.webp">
+  <meta property="og:title" content="拾知 · 把零散收藏，变成创作方案">
+  <meta property="og:description" content="试选三条收藏，看看一份开箱短片的拍摄方案如何成形。">
+  <meta property="og:image" content="https://ewxuesong.github.io/shizhi/about/ocean.webp">
+  <meta property="og:image:width" content="1536">
+  <meta property="og:image:height" content="1024">
+  <meta property="og:url" content="https://ewxuesong.github.io/shizhi/about/">
+  <meta name="twitter:card" content="summary_large_image">
   <meta property="og:type" content="website">
   <link rel="icon" href="../favicon.svg">
-  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="site.css?v=paper3">
   <script defer src="rules.js"></script>
-  <script defer src="site.js"></script>
+  <script defer src="site.js?v=paper3"></script>
+  <script type="module" src="lesson.js?v=paper3"></script>
 </head>
 <body>
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path fill="currentColor" stroke="none" d="M10 7.7 16.5 12 10 16.3z"/></symbol>
   <symbol id="mark" viewBox="0 0 36 36"><path fill="#ff8750" d="M3 8.5Q3 7 4.8 7.8L18 14v19L4.6 26.3A3 3 0 0 1 3 23.6Z"/><path fill="#f45221" d="M33 8.5Q33 7 31.2 7.8L18 14v19l13.4-6.7a3 3 0 0 0 1.6-2.7Z"/><path fill="#ff6327" d="M7 5.2 16 1a4 4 0 0 1 3.4 0L29 5.2l-11 5.2Z"/><path fill="white" d="m24 11.2 4-1.9v11l-2-1-2 3Z"/></symbol>
   <symbol id="upright" viewBox="0 0 24 24"><path d="M5 19 19 5M6.5 5H19v12.5"/></symbol>
   <symbol id="right" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
@@ -38,7 +44,8 @@
     <nav aria-label="页面导航" id="nav">
       <a href="#home" aria-current="location">首页</a>
       <a href="#core">核心能力</a>
-      <a href="#cases">创作示例</a>
+      <a href="#cases">助手演示</a>
+      <a href="#motion">动态课堂</a>
       <a href="#faq">常见问题</a>
     </nav>
     <a class="btn dark" href="../">进入工作台 <svg class="ico"><use href="#upright"/></svg></a>
@@ -49,67 +56,100 @@
   <section id="home">
     <div class="wrap hero">
       <div class="pitch">
-        <p class="kicker"><svg aria-hidden="true"><use href="#spark"/></svg>AI 创作者的个人知识工作台</p>
-        <h1>把零散收藏，<br>变成<span>创作手册<svg viewBox="0 0 315 19" preserveAspectRatio="none" aria-hidden="true"><path d="M2 15Q110 -4 255 3Q291 5 312 12Q319 17 304 15Q201 3 6 19Q-2 20 2 15Z" fill="#ff7135"/><path d="M60 18Q174 3 286 13Q180 8 60 18" fill="#ff8d54"/></svg></span>。</h1>
-        <p class="intro">汇集各个平台的 AI 灵感，提炼实用方法。<br class="wide">每天精选设计、图像与视频创作技巧。</p>
+        <p class="kicker"><svg aria-hidden="true"><use href="#spark"/></svg>AI 创作者的个人工作台</p>
+        <h1>把零散收藏，<br>变成<span>创作方案<svg viewBox="0 0 315 19" preserveAspectRatio="none" aria-hidden="true"><path d="M2 15Q110 -4 255 3Q291 5 312 12Q319 17 304 15Q201 3 6 19Q-2 20 2 15Z" fill="#ff7135"/><path d="M60 18Q174 3 286 13Q180 8 60 18" fill="#ff8d54"/></svg></span>。</h1>
+        <p class="intro">整合不同平台的设计、图像和视频教程，<br>按你的创作目标生成操作步骤和提示词。</p>
         <div class="actions">
           <a class="btn orange" href="../">打开工作台<svg class="ico"><use href="#right"/></svg></a>
-          <button class="btn light" data-stage="0"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path fill="currentColor" stroke="none" d="M10 7.7 16.5 12 10 16.3z"/></svg>查看演示</button>
+          <a class="btn light" href="#cases"><svg class="ico" aria-hidden="true"><use href="#play"/></svg>体验助手</a>
         </div>
         <div class="sources" aria-label="可导入的内容来源"><span>支持导入</span><span><svg><use href="#xhs"/></svg>小红书</span><span><svg><use href="#bili"/></svg>B 站</span><span><svg><use href="#wx"/></svg>微信公众号</span><span><svg><use href="#x"/></svg>X</span></div>
       </div>
       <div class="art">
-        <svg class="trail" viewBox="0 0 240 120" aria-hidden="true"><path d="M3 114c22-49 132-20 117-64-14-42-76 41 28 8 27-9 56-27 87-52" fill="none" stroke="#c99671" stroke-width="1.8" stroke-dasharray="5 7" stroke-linecap="round"/></svg>
-        <img src="book.webp" fetchpriority="high" alt="橙色立体书展开，书页间升起层层青山，一艘小帆船驶向远处的太阳。" width="1536" height="1024">
+        <img src="ocean.webp" srcset="ocean-small.webp 810w, ocean.webp 1536w" sizes="(max-width: 760px) min(94vw, 500px), min(51vw, 734px)" fetchpriority="high" alt="一本立体书翻开，橙色纸船从书页间驶上蓝色浪尖。" width="1536" height="1024">
       </div>
     </div>
   </section>
   <section id="core" class="wrap block">
-    <h2>核心能力</h2>
+    <div class="section-head">
+      <h2>核心能力</h2>
+      <button class="link" data-stage="0"><svg class="ico" aria-hidden="true"><use href="#play"/></svg>体验整理流程</button>
+    </div>
     <div class="abilities">
-      <button data-stage="0"><i class="sculpture folder"></i><svg class="ico"><use href="#upright"/></svg>
-        <strong>跨平台归集</strong><span>粘贴分享文字或导入文件，把分散的收藏收进同一处。</span></button>
-      <button data-stage="1"><i class="sculpture notebook"></i><svg class="ico"><use href="#upright"/></svg>
-        <strong>同类内容提炼</strong><span>按创作任务合并材料，去除重复说法，留下关键做法。</span></button>
-      <button data-stage="2"><i class="sculpture calendar"></i><svg class="ico"><use href="#upright"/></svg>
-        <strong>每日重点</strong><span>按关注方向和阅读进度，挑出今天最值得看的创作方法。</span></button>
-      <button data-stage="3"><i class="sculpture clock"></i><svg class="ico"><use href="#upright"/></svg>
-        <strong>时效筛选</strong><span>隐藏可能过期的活动，标记旧教程，保留有用的经验。</span></button>
+      <button data-stage="0"><i class="sculpture folder"></i>
+        <strong>跨平台归集</strong><svg class="ico"><use href="#upright"/></svg><span>粘贴分享文字或批量导入文件，把各个平台的灵感放在一起。</span></button>
+      <button data-stage="1"><i class="sculpture notebook"></i>
+        <strong>同类内容提炼</strong><svg class="ico"><use href="#upright"/></svg><span>把讲同一种方法的收藏合在一起，提炼能直接用的技巧。</span></button>
+      <button data-stage="2"><i class="sculpture calendar"></i>
+        <strong>每日重点</strong><svg class="ico"><use href="#upright"/></svg><span>根据关注方向和阅读进度，挑出今天值得一试的创作方法。</span></button>
+      <button data-stage="3"><i class="sculpture clock"></i>
+        <strong>时效筛选</strong><svg class="ico"><use href="#upright"/></svg><span>隐藏可能已结束的活动，标记旧版教程，保留长期有用的经验。</span></button>
     </div>
   </section>
   <section id="cases" class="wrap block">
     <div class="section-head">
-      <h2>创作示例</h2>
+      <h2>拾知助手</h2>
       <div class="choices" role="group" aria-label="切换创作方向">
         <button aria-pressed="true" data-example="0">视频创作</button>
         <button aria-pressed="false" data-example="1">平面设计</button>
         <button aria-pressed="false" data-example="2">图像生成</button>
       </div>
     </div>
+    <p class="subhead">勾选收藏，再改一下创作要求，看看方案怎么变。</p>
     <div class="spread">
       <div class="notes">
-        <h3>原始收藏</h3>
+        <div class="prompt-head"><h3>选择收藏</h3><button id="toggleAll" class="link">取消全选</button></div>
         <div id="sources"></div>
-        <button id="compare" class="link">查看提炼过程 <svg class="ico"><use href="#right"/></svg></button>
+        <div class="prompt-head"><button id="compare" class="link">查看提炼过程 <svg class="ico"><use href="#right"/></svg></button><a class="jump link" href="#result">看方案 ↓</a></div>
       </div>
-      <article>
+      <article id="result" aria-label="示例方案">
+        <div class="case-head">
+          <div class="pic"></div>
+          <div class="case-title"><span class="byline"></span><h3></h3></div>
+          <button id="revise" class="link"><svg aria-hidden="true"><use href="#spark"/></svg><span></span></button>
+        </div>
         <div id="lesson" aria-live="polite"></div>
         <div class="prompt">
-          <div class="prompt-head"><strong>试试这段提示词</strong><button class="link" id="copyPrompt"><svg class="ico"><use href="#copy"/></svg><span aria-live="polite">复制提示词</span></button></div>
+          <div class="prompt-head"><strong>创作提示词</strong><button class="link" id="copyPrompt"><svg class="ico"><use href="#copy"/></svg><span aria-live="polite">复制提示词</span></button></div>
           <p id="prompt"></p>
         </div>
       </article>
     </div>
-    <p class="caption">以上均为示例。手册提供编写好的步骤和提示词，新导入的收藏会以原文要点的形式补充到手册中。</p>
+    <div class="guide">
+      <p class="caption">这里用预写的公开样例演示。进入工作台后，可以用自己的收藏生成方案，每次发送给云端模型前都能检查选材。</p>
+      <a class="link" href="../?assistant">打开拾知助手 <svg class="ico"><use href="#upright"/></svg></a>
+    </div>
+  </section>
+  <section id="motion" class="wrap block">
+    <div class="cinema">
+      <canvas id="scene" width="960" height="540">镜头推进时，前景移动得最快，远山移动得最慢。</canvas>
+      <div class="transport">
+        <button id="runLesson" data-state="play" aria-label="播放讲解"><span>播放</span></button>
+        <input id="seekLesson" type="range" min="0" max="24" value="0" step="0.1" aria-label="讲解进度">
+        <output id="lessonTime" for="seekLesson" aria-live="off">00:00 / 00:24</output>
+      </div>
+    </div>
+    <div class="explain">
+      <p class="kicker"><svg class="ico" aria-hidden="true"><use href="#play"/></svg>动态课堂 · 24 秒</p>
+      <h2>用一张图，做出电影感运镜</h2>
+      <div class="parts" role="group" aria-label="切换讲解步骤">
+        <button data-part="0" aria-pressed="true">分出三层</button>
+        <button data-part="1" aria-pressed="false">拉开视差</button>
+        <button data-part="2" aria-pressed="false">减速定格</button>
+      </div>
+      <p id="lessonBody"></p>
+      <button id="lessonCopy" class="link"><svg class="ico"><use href="#copy"/></svg><span aria-live="polite">复制运镜提示词</span></button>
+    </div>
   </section>
   <section id="faq" class="wrap block">
     <h2>常见问题</h2>
     <div>
-      <details><summary>只粘贴链接，就能生成一篇创作手册吗？</summary><p>链接可以保存，方便以后查找。想要提炼内容，请一并粘贴正文、视频简介或字幕。拾知会从这些文字中挑选关键句，补充到匹配的手册里，或整理成一组新的摘编。它不会自动观看链接中的视频。</p></details>
+      <details><summary>哪些内容会发送给大模型？</summary><p>官网演示使用公开样例，全程在本页运行。工作台会先在设备上匹配收藏和手册，你可以逐条检查、取消或更换材料。授权模型服务并确认发送后，OpenRouter 和所选模型的服务商才会收到你的需求、选中片段及相关标题、平台和主题。改写时还会附上前一版的摘要。请先去掉敏感内容，留意所选模型的费用和限额。</p></details>
+      <details><summary>只粘贴链接，能提炼视频内容吗？</summary><p>链接可以保存，方便以后查找。想要提炼内容，请一并粘贴正文、视频简介或字幕。拾知会从这些文字中挑选关键句，补充到匹配的手册里，或整理成一组新的摘编。它不会自动观看链接中的视频。</p></details>
       <details><summary>如何把多个平台的收藏放进拾知？</summary><p>在工作台点击「添加收藏」，可以粘贴分享文字，也可以导入 JSON、CSV、TSV、TXT、Markdown 或 HTML 书签。预览后确认需要保留的条目。第三方平台新增的收藏需要再次导入，拾知不会持续读取你的平台账号。</p></details>
       <details><summary>每日重点怎么选？能自己调整吗？</summary><p>可以在工作台设置里选择关注方向，每日上限可选 3、5、8 或 10 条。打开简报时，拾知优先考虑你感兴趣、还没读过、标为常用或刚补充过的方法，尽量避开前两天的推荐。已隐藏和待核实的收藏不参与推荐。</p></details>
-      <details><summary>被判断为过时的收藏会被删除吗？</summary><p>不会。拾知根据标题和收藏时间判断时效，不在线核实活动是否结束。你可以选择只加标签，也能在「时效管理」里找回隐藏的收藏并设为「长期保留」。有星标或笔记的收藏会受到保护。</p></details>
-      <details><summary>谁能使用工作台？手机和电脑如何同步？</summary><p>官网演示向所有人开放，不需要登录，也不会读取个人资料。当前工作台供拥有指定私有仓库读写权限的用户使用，暂未开放注册。在 Mac、Windows 和手机上打开<a href="../">同一个工作台网址</a>，按登录页说明授权。编辑后等到「已同步」，另一台设备回到前台时就会检查更新。</p></details>
+      <details><summary>被判断为过时的收藏会被删除吗？</summary><p>不会。拾知根据标题和收藏时间判断时效，不在线核实活动是否结束。你可以选择只加标签，也能在「时效管理」里找回隐藏的收藏并设为「长期保留」。星标和笔记能防止自动隐藏，手动隐藏仍然生效。</p></details>
+      <details><summary>手机和电脑怎样同步？</summary><p>任何人都可以<a href="../?local">在本机试用</a>。本机数据保存在当前浏览器，换设备不会自动带过去。跨设备同步需要指定 GitHub 私有仓库的读写权限。在 Mac、Windows 和手机上打开<a href="../?login">工作台登录页</a>分别授权，编辑后等到「已同步」，另一台设备回到前台时会检查更新。</p></details>
     </div>
   </section>
 </main>
