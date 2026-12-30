@@ -50,7 +50,7 @@ async function enter(token,save,auto=false,local=false){
   try{
     if(!local&&!/^github_pat_[A-Za-z0-9_]{20,}$/.test(token))throw Error('invalid')
     const store=local?localStore():openStore(token)
-    const [{seed,icons},{mount}]=await Promise.all([store.bootstrap(),import('./desk.js?v=collect7')])
+    const [{seed,icons},{mount}]=await Promise.all([store.bootstrap(),import('./desk.js?v=video210')])
     if(!local){
       const {fieldGuides}=await import('./fieldbook.js')
       const ids=new Set(seed.guides.map(g=>g.id))
@@ -63,7 +63,7 @@ async function enter(token,save,auto=false,local=false){
     field.value=''
     const css=document.createElement('link')
     css.rel='stylesheet'
-    css.href='./ui/desk.css?v=collect7'
+    css.href='./ui/desk.css?v=video210'
     css.media='not all'
     await new Promise((resolve,reject)=>{
       css.onload=resolve

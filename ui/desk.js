@@ -1303,6 +1303,10 @@ function stepsHTML(g){
  return '<ol class="methodsteps">'+g.steps.map(([title,body],i)=>'<li><h4><span>0'+(i+1)+'</span>'+esc(title)+'</h4><p>'+esc(body)+'</p></li>').join('')+'</ol>'
 }
 function supplement(g){
+ if(g.kind==='extract'&&g.extraIDs.length===1){
+  const r=g.refs.find(r=>r.id===g.extraIDs[0])
+  if(captionReady(r))return captionSteps(r)
+ }
  const rows=g.additions.filter(([,b])=>b!==g.lead)
  return rows.length?'<div class="material"><h3>'+ic('NotebookPen',18)+(g.kind==='extract'?'归并要点':'新增材料摘编')+'</h3>'+rows.map(([a,b])=>'<p><b>'+esc(a)+'</b>'+esc(b)+'</p>').join('')+'</div>':''
 }
@@ -1428,6 +1432,62 @@ const activeRows=()=>state.items.filter(visible)
 const one=id=>state.items.find(r=>r.id===id)
 const keyId=id=>'data-id="'+esc(id)+'"'
 const toast=(msg)=>{let el=$('#toast');if(modal.open){let tip=$('#tip');if(!tip){tip=document.createElement('div');tip.id='tip';tip.setAttribute('role','status');modal.querySelector('.dialoghead').after(tip)}tip.textContent=msg;return}el.textContent=msg;el.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>el.classList.remove('show'),3400)}
+// Caption fields represent one result for one video. Let the normal three-way
+// merge resolve identities, notes, stars, visibility and all other desk data.
+function mergeCaptionDesk(base,local,remote){
+ const merged=DeskMerge.merge(base,local,remote)
+ const key=r=>r?.url&&(globalThis.InboxIO?.key(r)||r.url)
+ function lookup(snapshot){
+  const byID=new Map(),byURL=new Map()
+  for(const r of snapshot?.items||[]){
+   if(!r?.id)continue
+   byID.set(r.id,r)
+   if(r.source==='bili'&&r.url)byURL.set(key(r),r)
+  }
+  // Restoring a backup or independently importing a URL can change the ID.
+  return row=>byID.get(row.id)||byURL.get(key(row))
+ }
+ const prior=lookup(base),left=lookup(local),right=lookup(remote)
+ const ready=r=>r?.caption?.status==='ready'&&r.caption.steps?.length>0
+ const fields=['caption','kind','summary','points']
+ const protectedFields=[...fields,'body','fromBiliIntro']
+ for(const row of merged.items){
+  const b=prior(row),l=left(row),r=right(row)
+  if(!b?.caption&&!l?.caption&&!r?.caption)continue
+  const restore=(source,keys)=>{
+   for(const k of keys){
+    if(Object.hasOwn(source,k))row[k]=structuredClone(source[k])
+    else delete row[k]
+   }
+  }
+  // An explicit edit can remove a caption. Sparse merging normally retains
+  // missing fields, which would attach old steps to the edited video.
+  const edited=x=>x&&(x.captureFrozen||x.kind==='手动'||b&&(x.url!==b.url||x.source!==b.source))
+  const edits=[l,r].filter(x=>edited(x)&&x.url===row.url&&x.source===row.source)
+  if(edits.length){
+   if(edits.length===1)restore(edits[0],protectedFields)
+   else if(b?.caption&&edits.some(x=>!x.caption))delete row.caption
+   if(b&&key(row)!==key(b)&&JSON.stringify(row.caption)===JSON.stringify(b.caption))delete row.caption
+   continue
+  }
+  if(!l||!r){
+   // Keep a concurrently deleted row recoverable without enriching it.
+   if(b&&row.deleted)restore(b,protectedFields)
+   continue
+  }
+  const inactive=[l,r].filter(x=>x.deleted||x.visibility==='hide')
+  if(inactive.length){
+   if(inactive.length===1)restore(inactive[0],protectedFields)
+   continue
+  }
+  // Keep a complete successful result if the other computer failed or
+  // reported a different track. Leave independent description edits intact.
+  const winner=[l,r].find(x=>ready(x)&&key(x)===key(row))
+  if(winner)restore(winner,fields)
+ }
+ return merged
+}
+
 // Canonical seed records stay on the private server. Only changed items travel in full.
 const originals=new Map(SEED.rows.map(x=>[x.id,x]))
 const sameSeed=x=>{
@@ -1493,7 +1553,7 @@ function recoverDrafts(){
    if(!data)continue
    const old=JSON.parse(data)
    if(!old.pending||!old.base)continue
-   state=DeskMerge.merge(decodeDesk(old.base),decodeDesk(old.pending),state)
+   state=mergeCaptionDesk(decodeDesk(old.base),decodeDesk(old.pending),state)
    drafts.push([key,data]);dirty=true
   }
  }catch{toast('一份本机草稿需要稍后重试')}
@@ -1554,7 +1614,7 @@ async function syncNow(manual=false){
     // Never replace an in-progress form. Closing the dialog triggers another pull.
     if(modal.open&&!dirty){status('有新内容','wait','关闭当前窗口后会自动更新。');return}
     const latest=decodeDesk(incoming.data)
-    state=dirty?DeskMerge.merge(base,state,latest):structuredClone(latest)
+    state=dirty?mergeCaptionDesk(base,state,latest):structuredClone(latest)
     base=latest;revision=incoming.revision
     if(reviewArrivals()){changed++;dirty=true}
     if(dirty)stash()
@@ -1568,8 +1628,8 @@ async function syncNow(manual=false){
     const recent=await requestSync(null)
     if(!recent.data)throw Error('stale')
     const latest=decodeDesk(recent.data)
-    state=DeskMerge.merge(base,state,latest);base=latest;revision=recent.revision
-    stash();updateVisible();schedule(100+Math.random()*300)
+    state=mergeCaptionDesk(base,state,latest);base=latest;revision=recent.revision
+    reviewArrivals();stash();updateVisible();schedule(100+Math.random()*300)
     status('正在合并','wait');return
    }
    base=sending;revision=res.revision;dirty=changed!==sequence
@@ -2540,7 +2600,7 @@ function openFinder(initial=''){
    const plan=isPlan(row)?row.plan:null
    const title=clean([label(row),row.title,plan?.title,plan?.goal].join(' '))
    const source=names.includes(row.source)?row.source:'other'
-   const text=clean([title,row.author,row.summary,row.body,row.note,row.folder,getGroup(row),sourceNames[source],row.tags?.join(' '),row.points?.join(' ')].join(' '))
+   const text=clean([title,row.author,row.summary,row.caption?.method,row.body,row.note,row.folder,getGroup(row),sourceNames[source],row.tags?.join(' '),row.points?.join(' ')].join(' '))
    return {row,plan,source,title,text}
   })
   return documents.filter(d=>parts.every(p=>d.text.includes(p)))
@@ -2709,9 +2769,161 @@ function relevant(item){
   return /(?:^|[^a-z])(?:ai|agi|aigc|genai|llms?|gpt|gpts|lora|flux|sdxl|veo|sora|kling|runway|agents?|rag|mcp|vibe coding|dall.e)(?![a-z])|人工智能|智能体|机器学习|神经网络|生成式|扩散模型|语言模型|多模态|大模型|文生图|图生图|图生视频|文生视频|提示词|生图|生成视频|向量检索|智谱|通义千问|可灵|即梦|海螺视频|混元视频|文心一言|文心一格|通义灵码|豆包|通义万相|元宝大模型|OpenAI|ChatGPT|DeepSeek|Gemini|Midjourney|Claude|ComfyUI|Stable Diffusion|Qwen|Codex|Cursor AI|Hailuo|Seedance|Seedream|nano.?banana|HunyuanVideo|KlingAI|Wan2[.]|Vidu AI|Lovart|NotebookLM|Figma Make|Hugging ?Face|prompt engineering/i.test(text)
 }
 
+// The desk owns eligibility and history. Only send a few canonical URLs to
+// the local extension. Never include notes, tokens, titles or a full library.
+const captionOutcomes={retry:'字幕检查未完成，将自动重试',ready:'已提炼字幕',weak:'字幕里未找到明确操作',none:'暂无可用字幕',gone:'视频或分集不可用',
+ restricted:'当前账号无权读取此视频',large:'字幕过长，暂未处理',unverified:'未能核实字幕来源',expired:'字幕链接已失效'}
+const captionIssues={login:'请在此浏览器登录 B 站，再重试字幕。',limited:'B 站暂时限制访问，已暂停查询，稍后自动恢复。',
+ network:'字幕服务暂时连不上，稍后自动重试。',format:'暂时无法识别字幕格式，稍后自动重试。'}
+const captionReady=r=>r?.caption?.status==='ready'&&Array.isArray(r.caption.steps)&&r.caption.steps.length>0
+const captionCapable=()=>typeof autoState?.config?.captions==='boolean'
+const captionOn=()=>!isLocal&&ready&&autoState?.config.enabled&&autoState.config.sources.bili&&autoState.config.captions
+const captionClock=t=>{
+ const s=Math.max(0,Math.floor(t)),pad=n=>String(n).padStart(2,'0')
+ return (s>=3600?Math.floor(s/3600)+':':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60)
+}
+function captionURL(r){
+ if(r.source!=='bili'||typeof r.url!=='string')return ''
+ const url=cleanCapture({url:r.url,source:'bili',title:'视频'})?.url
+ return /^https:\/\/www\.bilibili\.com\/video\/(?:BV[a-zA-Z0-9]{10}|av[1-9]\d{0,15})(?:\?p=\d{1,5})?$/.test(url)?url:''
+}
+function canCheckVideo(r){
+ if(!r||r.source!=='bili'||r.deleted||r.visibility==='hide'||r.captureFrozen||r.kind==='手动'||!visible(r)||isPlan(r))return false
+ if(autoState?.config.aiOnly!==false&&r.ai!==true&&!relevant({title:r.title||'',body:r.body||''}))return false
+ // Old imported videos may predate the automatic collector. Skip user text.
+ if(!r.collectedAt&&!r.fromBiliIntro&&!r.caption&&(r.body||r.summary&&r.kind!=='作者简介'))return false
+ return !!captionURL(r)
+}
+function checkedCaption(c){
+ if(!c||!Object.hasOwn(captionOutcomes,c.status)||typeof c.status!=='string')return null
+ const base={status:c.status,checkedAt:Date.now()}
+ if(c.status!=='ready')return base
+ if(!Array.isArray(c.steps)||!c.steps.length||c.steps.length>6)return null
+ const steps=[]
+ for(const row of c.steps){
+  const text=safeText(row?.text,110)
+  if(!text||!Number.isFinite(row.at)||row.at<0||row.at>=604800||row.at<(steps.at(-1)?.at||0))return null
+  steps.push({at:Math.floor(row.at),text})
+ }
+ const summary=safeText(c.summary,150)
+ if(!summary)return null
+ return {...base,summary,steps,method:safeText(c.method,160),ai:c.ai===true,
+   language:['中文','英文'].includes(c.language)?c.language:'其他语言',
+   count:Number.isInteger(c.count)&&c.count>0&&c.count<=20000?c.count:steps.length}
+}
+let captionTask=null,captionNext=0,captionError='',captionTimer
+const retryVideos=new Set()
+function captionQueue(rows){
+ const priority=r=>r.collectedAt?0:r.starred?1:['视频与动画','图像生成','平面与品牌','设计工作流','界面与交互','三维与空间'].includes(getGroup(r))?2:3
+ return rows.filter(r=>!r.caption||retryVideos.has(r.id)||r.caption.status==='expired'&&Date.now()-r.caption.checkedAt>86400000||r.caption.status==='retry'&&Date.now()-r.caption.checkedAt>1800000)
+  .sort((a,b)=>priority(a)-priority(b)||(Date.parse(b.collectedAt||b.savedAt)||0)-(Date.parse(a.collectedAt||a.savedAt)||0))
+}
+function scheduleCaptions(ms=900){
+ clearTimeout(captionTimer)
+ if(captionOn())captionTimer=setTimeout(()=>requestCaptions(),ms)
+}
+function requestCaptions(retry=false){
+ if(!captionOn()||!navigator.onLine||captionTask)return
+ if(!(retry&&captionError&&captionError!=='limited')&&Date.now()<captionNext)return
+ // Let the normal capture finish before using its newly confirmed rows.
+ if(dirty||working||autoBatch){scheduleCaptions(3000);return}
+ const list=captionQueue(state.items.filter(canCheckVideo)).slice(0,3)
+ if(!list.length){if(captionError&&Date.now()>=captionNext){captionError='';repaintAuto()}return}
+ const requested=new Map(list.map(r=>[captionURL(r),r.id]))
+ const ticket=crypto.randomUUID()
+ const timeout=setTimeout(()=>finishCaptions(ticket,{error:'network'}),180000)
+ captionTask={ticket,requested,timeout}
+ captionError=''
+ sendAuto('captionScan',{urls:[...requested.keys()],ticket,retry})
+ repaintAuto()
+}
+function finishCaptions(ticket,report){
+ if(!captionTask||captionTask.ticket!==ticket)return
+ const {requested,timeout}=captionTask
+ clearTimeout(timeout)
+ captionTask=null
+ if(!captionOn())return
+ const now=Date.now()
+ captionError=Object.hasOwn(captionIssues,report?.error)?report.error:''
+ captionNext=Math.min(now+3600000,Math.max(now+5000,Number(report?.until)||now+60000))
+ let modified=false,meaningful=false
+ for(const hit of (Array.isArray(report?.results)?report.results:[]).slice(0,3)){
+  const id=requested.get(hit?.url)
+  if(!id)continue
+  requested.delete(hit.url)
+  const row=one(id)
+  if(!canCheckVideo(row)||captionURL(row)!==hit.url||captionReady(row))continue
+  const next=checkedCaption(hit.caption)
+  const desc=safeText(hit.description,2400)
+  if(desc&&!row.body&&!row.summary&&(row.collectedAt||next&&next.status!=='ready')){
+    row.body=desc
+    if(!row.collectedAt)row.fromBiliIntro=true
+    row.kind='摘录'
+    reviewCapture(row)
+    meaningful=meaningful||!!row.summary
+    modified=true
+  }
+  if(!next)continue
+  retryVideos.delete(id)
+  row.caption=next
+  if(next.status==='ready'){
+    row.summary=next.summary
+    row.points=next.steps.map(s=>s.text)
+    row.kind='摘录'
+    meaningful=true
+  }
+  modified=true
+ }
+ if(modified){
+   if(meaningful){delete state.editions[today()];delete state.history[today()]}
+   persist()
+   assess();makeBook()
+ }
+ repaintAuto()
+ scheduleCaptions(captionNext-Date.now()+100)
+}
+function retryCaptions(){
+ if(!captionOn()||captionTask)return
+ for(const r of state.items)if(canCheckVideo(r)&&r.caption&&!captionReady(r)&&(!captionError||r.caption.status==='retry'))retryVideos.add(r.id)
+ if(!captionError&&captionNext>Date.now())toast('已排入队列，将按原有间隔检查。')
+ requestCaptions(true);repaintAuto()
+}
+setInterval(()=>{if(captionOn()&&!captionTask&&Date.now()>=captionNext)requestCaptions()},60000)
+window.addEventListener('online',()=>scheduleCaptions())
+function captionPanel(sw){
+ const all=activeRows().filter(canCheckVideo), done=all.filter(captionReady).length
+ const waiting=all.filter(r=>!r.caption||r.caption.status==='retry'||retryVideos.has(r.id)).length,miss=Math.max(0,all.length-done-waiting)
+ const on=captionOn(),old=!!autoState&&!captionCapable()
+ const issue=on&&captionIssues[captionError]
+ const label=old?'更新扩展后启用':!autoState?'由电脑扩展处理':isLocal?'登录个人云空间后开始':
+  !autoState.config.enabled||!autoState.config.sources.bili?'随 B 站采集暂停':!on?'已关闭':
+  !navigator.onLine?'等待联网':issue?'等待恢复':captionTask?'正在查询字幕':waiting?'分批处理中':all.length?'本轮已完成':'等待新收藏'
+ const note=old?'本机扩展版本较早。更新至 2.1.0 后，在扩展管理页点重新加载，再刷新拾知。':
+  !autoState?'在已安装新版扩展的电脑上登录 B 站和拾知。字幕要点会同步到这里。':
+  issue||'保持拾知和 B 站登录，工作台可留在后台。优先查新收藏，再查设计、图像和视频教程。只同步提炼结果，不保存完整字幕。'
+ const retry=on&&!captionTask&&(issue&&captionError!=='limited'||!waiting&&miss>0)
+ return '<section class="caption-console"><div class="cap-top"><div><h3>'+ic('Video',18)+'B 站字幕提炼</h3><small role="status">'+label+'</small></div>'+
+   (captionCapable()?sw('captions','B 站字幕自动提炼',autoState.config.captions):'')+'</div>'+
+   (all.length?'<div class="cap-stats"><span><b>'+done+'</b>已提炼</span><span><b>'+waiting+'</b>待检查</span><span><b>'+miss+'</b>未提炼</span></div><progress aria-label="字幕检查进度" max="'+all.length+'" value="'+(all.length-waiting)+'"></progress>':'')+
+   '<p>'+esc(note)+'</p>'+(old?'<a href="./shizhi-collector.zip?v=210" download>下载新版扩展</a>':'')+
+   (retry?btn('captionRetry',issue?'重试字幕':'复查未提炼的视频','RefreshCcw','textbtn','',14):'')+'</section>'
+}
+function captionSteps(r){
+ const c=r.caption
+ if(!captionReady(r)){
+  const why=c&&captionOutcomes[c.status]
+  return why?'<small class="cap-hint">'+esc(why)+(r.summary?' · 依据简介整理':'')+'</small>':''
+ }
+ const url=captionURL(r)
+ const stamp=step=>url?'<a href="'+esc(url+(url.includes('?')?'&':'?')+'t='+step.at)+'" target="_blank" rel="noopener noreferrer" aria-label="从 '+captionClock(step.at)+' 打开原视频">'+captionClock(step.at)+'</a>':'<span>'+captionClock(step.at)+'</span>'
+ return '<section class="cap-notes"><div class="cap-source">'+ic('Video',15)+esc(c.language)+(c.ai?' AI 字幕':'字幕')+' · '+Number(c.count)+' 段'+(c.ai?' · 可能有识别误差':'')+'</div>'+
+   (c.method?'<div class="cap-method"><strong>创作方法</strong>'+esc(c.method)+'</div>':'')+
+   '<strong>核心操作</strong><ol>'+c.steps.map(s=>'<li>'+stamp(s)+'<span>'+esc(s.text)+'</span></li>').join('')+'</ol></section>'
+}
+
 // Re-evaluate only unedited machine excerpts. Keep the original description
 // available in the detail view, outside the guide and assistant evidence.
-const autoVideo=r=>r.source==='bili'&&!!r.collectedAt&&!r.captureFrozen&&!r.deleted&&r.kind==='摘录'&&!isPlan(r)
+const autoVideo=r=>r.source==='bili'&&(!!r.collectedAt||r.fromBiliIntro||captionReady(r))&&!r.captureFrozen&&!r.deleted&&r.kind==='摘录'&&!isPlan(r)
 function videoExtract(row){
  const title=str(row.title)
  const body=str(row.body)
@@ -2747,7 +2959,7 @@ function videoExtract(row){
 }
 function reviewCapture(row){
  if(!autoVideo(row))return false
- const {summary,points}=videoExtract(row)
+ const {summary,points}=captionReady(row)?{summary:row.caption.summary,points:row.caption.steps.map(s=>s.text)}:videoExtract(row)
  const text=[row.title,summary,...points].join(' ')
  const next={summary,points}
  if(/(?:\bmcp\b|本地文件|笔记库|双链笔记|Markdown|知识库)/i.test(row.title)&&
@@ -2772,12 +2984,17 @@ function applyCaptureGuide(g){
  // Keep all the author's actionable fragments in original order. Generic
  // scoring is for combining multiple sources, and can hide a short step.
  g.lead=row.summary
+ if(captionReady(row)){
+   g.additions=row.caption.steps.map(step=>[captionClock(step.at),step.text])
+   if(row.caption.method)g.additions.unshift(['创作方法',row.caption.method])
+   return
+ }
  g.additions=row.points.map(p=>[g.additions.find(([,t])=>t===p)?.[0]||'要点',p])
 }
 const cleanEvidence=r=>autoVideo(r)?{...r,body:''}:r
 function pendingExcerpt(r){
  if(!autoVideo(r))return r.body?'可用文字较少，暂不生成摘要。':'待补正文 · 目前只读到标题，暂不生成摘要。'
- if(!r.body)return '待补正文 · 打开已收藏的 B 站视频时，扩展会尝试补收简介。'
+ if(!r.body)return r.caption?'待补正文 · 目前只有标题。':captionOn()?'待补正文 · 已安排后台检查字幕和简介。':'待补正文 · 电脑开启字幕提炼后自动检查。'
  return /[\p{L}\p{N}]/u.test(r.body)?'待补正文 · 简介缺少可提炼的内容，已保留原文。':'待补正文 · 视频没有可用简介。'
 }
 
@@ -2792,6 +3009,7 @@ function wakeAuto(){
  if(!ready)return
  sendAuto('ready',{private:!isLocal})
  sendAuto('status')
+ scheduleCaptions()
 }
 function repaintAuto(){
  if(view!=='collector'||!ready||modal.open)return
@@ -2850,6 +3068,7 @@ async function handleAutoBatch(msg){
   const items=msg.items.map(cleanCapture)
   if(items.some(r=>!r))return
   ingestAuto(items)
+  scheduleCaptions(2400)
   // A suspended worker can send the same batch again. Only a clean, confirmed
   // cloud state can release these entries, never the local draft cache.
   for(let step=0;step<80;step++){
@@ -2876,7 +3095,9 @@ window.addEventListener('message',event=>{
   autoState={config:m.config,pending:Math.max(0,+m.pending||0),version:str(m.version),issue:str(m.issue),lastSync:+m.lastSync||0}
   autoPing=Date.now()
   if(ready&&!autoHandshake){autoHandshake=true;sendAuto('ready',{private:!isLocal})}
-  if(before!==JSON.stringify(autoState))repaintAuto()
+  if(before!==JSON.stringify(autoState)){repaintAuto();scheduleCaptions()}
+ }else if(m.type==='captionReport'){
+  finishCaptions(m.ticket,m.report)
  }else if(m.type==='batch')handleAutoBatch(m).catch(()=>toast('暂未完成采集，扩展将自动重试。'))
 })
 matchMedia('(max-width:720px)').addEventListener('change',repaintAuto)
@@ -2886,10 +3107,12 @@ setInterval(()=>{
  if(document.hidden||view!=='collector')return
  if(autoState&&Date.now()-autoPing>35000){autoState=null;autoHandshake=false;repaintAuto()}
  sendAuto('status')
+ scheduleCaptions()
 },15000)
 
 const autoLabels={xhs:'笔记详情页收藏',bili:'视频详情页确认收藏',x:'帖子加入书签',wx:'文章网页点「收进拾知」'}
 function autoRows(){
+ if(autoSource==='subtitles')return activeRows().filter(r=>captionReady(r)&&!isPlan(r)&&matchesQuery(r)).sort((a,b)=>b.caption.checkedAt-a.caption.checkedAt)
  return activeRows().filter(r=>r.collectedAt&&!isPlan(r)&&(!autoSource||r.source===autoSource)&&matchesQuery(r))
  .sort((a,b)=>Date.parse(b.collectedAt)-Date.parse(a.collectedAt))
 }
@@ -2904,7 +3127,7 @@ function collectionPage(){
  const mobile=!linked&&matchMedia('(max-width:720px)').matches
  const mainButton=mobile?(isLocal?'<a href="?login&collector" class="dark">登录云空间</a>':btn('sync','立即同步','RefreshCcw','dark')):linked?(isLocal?`<a class="dark" href="?login&collector">${ic('CloudCheck')}登录云空间</a>`:
    btn('autoPref',on?'暂停采集':'开启自动采集',on?'Clock3':'Play','dark','data-key="enabled" data-auto-pref="enabled"')):
-   `<a href="./shizhi-collector.zip" download class="dark">${ic('Download',17)}下载电脑扩展</a>`
+   `<a href="./shizhi-collector.zip?v=210" download class="dark">${ic('Download',17)}下载电脑扩展</a>`
  const desc=mobile?'电脑浏览器负责采集。手机登录同一云空间，就能看到摘要和手册。想补收手机上的收藏，请先在电脑绑定收藏页。':!linked?'安装电脑扩展后，网页上新收藏的 AI 内容会自动归类、摘出要点，合并到相关手册。':
    isLocal?'登录后，扩展会把队列里的收藏交给私人云空间整理。未登录时仅暂存在扩展里。':
    !on?'开启后，已选平台的收藏会在这台电脑上整理，再同步到私人云空间。':
@@ -2917,8 +3140,8 @@ function collectionPage(){
    <ol><li>电脑下载并解压扩展。在 Chrome 地址栏打开 <code>chrome://extensions/</code>，Edge 用 <code>edge://extensions/</code>。开启开发者模式，点「加载已解压的扩展程序」，选择含 manifest.json 的文件夹。</li>
    <li>刷新工作台和平台网页。在同一浏览器<a href="?login&collector">登录个人云空间</a>，回这里开启采集。自己的电脑可勾选「在这台设备保持登录」。</li>
    <li>如需补收手机收藏，在电脑打开自己的小红书或 B 站收藏页、X 书签页，点扩展里的「每小时检查此页」。每个平台可绑定一个页面，电脑浏览器运行且平台已登录时检查首屏内容。</li></ol>
-   <p>微信 App 内收藏无法直接读取。请在电脑浏览器打开公众号文章，点「收进拾知」。视频仅提取网页可见的简介。平台改版或登录失效可能中断识别。</p>
-   ${linked||mobile?'<a href="./shizhi-collector.zip" download>重新下载扩展</a>':''}</details>`
+   <p>微信 App 内收藏无法直接读取。请在电脑浏览器打开公众号文章，点「收进拾知」。B 站可在后台读取当前账号可用的字幕，按收藏链接的分集处理。没有字幕时保留简介，不下载音视频。平台改版或登录失效可能中断识别。</p>
+   ${linked||mobile?'<a href="./shizhi-collector.zip?v=210" download>重新下载扩展</a>':''}</details>`
  const sources=Object.entries(autoLabels).map(([k,text])=>{
   const records=roster.filter(r=>r.source===k), latest=Math.max(0,...records.map(r=>Date.parse(r.collectedAt)))
   return `<div class="intake-source">${logo(k)}<div><b>${sourceNames[k]}</b><small>${text}</small></div>
@@ -2934,12 +3157,14 @@ function collectionPage(){
    const g=byRecord.get(r.id), k=keyId(r.id)
    const quick=g?btn('lesson','阅读手册','BookOpen','textbtn',keyId(g.id),15):
     r.summary&&canRecommend(r)?btn('assistant','用它做方案','Sparkles','textbtn',k,15):''
-   return `<article class="intake-item"><div>${logo(r.source)}${esc(sourceNames[r.source])} · ${autoDate(r.collectedAt)}<span>${esc(getGroup(r))}</span></div>
+   return `<article class="intake-item"><div>${logo(r.source)}${esc(sourceNames[r.source])} · ${autoDate(r.collectedAt||r.caption?.checkedAt||r.savedAt)}<span>${esc(getGroup(r))}</span></div>
      <h3>${btn('open',esc(label(r)),'','',k)}</h3><p>${esc(r.summary||pendingExcerpt(r))}</p>
-     ${autoVideo(r)&&r.points?.length?'<ul class="intake-points">'+r.points.map(p=>'<li>'+esc(p)+'</li>').join('')+'</ul>':''}
+     ${captionSteps(r)}
+     ${autoVideo(r)&&!captionReady(r)&&r.points?.length?'<ul class="intake-points">'+r.points.map(p=>'<li>'+esc(p)+'</li>').join('')+'</ul>':''}
      <footer>${btn('open','查看收藏','ArrowUpRight','textbtn',k,15)}${quick}</footer></article>`
  }).join('')
- const tabs=['',...Object.keys(autoLabels)].map(k=>btn('autoFilter',k?sourceNames[k]:'全部','',autoSource===k?'active':'','data-key="'+k+'" aria-pressed="'+(k===autoSource)+'"')).join('')
+ const capCount=activeRows().filter(captionReady).length
+ const tabs=['',...Object.keys(autoLabels),...(capCount||autoSource==='subtitles'?['subtitles']:[])].map(k=>btn('autoFilter',k==='subtitles'?'字幕提炼 '+capCount:k?sourceNames[k]:'全部','',autoSource===k?'active':'','data-key="'+k+'" aria-pressed="'+(k===autoSource)+'"')).join('')
  return `<div class="intake${mobile?' is-reader':''}">
    <div class="sectionbar"><h2>自动采集中心</h2><span class="intake-light ${on&&!isLocal&&!pending?'is-on':''}">${status}</span></div>
    <section class="intake-hero"><div>
@@ -2951,8 +3176,9 @@ function collectionPage(){
    <div class="intake-columns">
    <section class="intake-config"><h3>采集来源</h3>${sources}
     ${linked?`<div class="intake-options">${[['aiOnly','只收 AI 相关内容','按标题和正文关键词筛选，可能漏掉没有明显关键词的收藏。'],['lists','收藏页补收','只读可确认属于本人的页面，也会收录当前屏幕上以前的收藏。'],['autoOpen','自动打开工作台','有待同步内容时，允许在后台打开拾知标签页。']].map(([key,label,note])=>`<div><div><b>${label}</b><small>${note}</small></div>${sw(key,label,c[key])}</div>`).join('')}</div>`:''}
+    ${captionPanel(sw)}
     <p class="intake-safe">${ic('ShieldCheck',17)}扩展不会保存 GitHub 令牌。云端大模型只在你核对片段并确认后调用。</p></section>
-   <section class="intake-results"><h3>最近收录 <small>${rows.length}${rows.length?' · 已提炼 '+summaryCount+' · 待补正文 '+(rows.length-summaryCount):''}</small></h3>
+   <section class="intake-results"><h3>${autoSource==='subtitles'?'字幕提炼':'最近收录'} <small>${rows.length}${rows.length?' · 已提炼 '+summaryCount+' · 待补正文 '+(rows.length-summaryCount):''}</small></h3>
     <div class="filters">${tabs}</div>
     ${cards||`<div class="intake-blank">${ic('Inbox',30)}<b>${query||autoSource?'没有匹配的采集记录':isLocal?'登录后查看私人采集记录':'新收藏会出现在这里'}</b>
      <p>${query||autoSource?'试试其他来源或关键词。':isLocal?'手机和电脑登录同一云空间，即可共享整理结果。':'有正文的收藏会显示摘要。内容过时后，可在「时效管理」里复核。'}</p>
@@ -3049,7 +3275,7 @@ function empty(){
 }
 function matchesQuery(r){
  if(!query.trim())return true
- const hay=[r.title,r.shortTitle,r.author,r.summary,r.body,r.note,r.url,r.folder,r.group,r.topic,...r.tags,sourceNames[r.source],statusOf(r).category,statusOf(r).label].join(' ').toLowerCase()
+ const hay=[r.title,r.shortTitle,r.author,r.summary,r.body,r.points?.join(" "),r.caption?.method,r.note,r.url,r.folder,r.group,r.topic,...r.tags,sourceNames[r.source],statusOf(r).category,statusOf(r).label].join(' ').toLowerCase()
  return query.trim().toLowerCase().split(/\s+/).every(k=>hay.includes(k))
 }
 function libraryRows(){
@@ -3132,13 +3358,14 @@ function detail(id){
  ${r.shortTitle?`<p class="original">原标题　${esc(r.title)}</p>`:''}
  <div class="detailchips">${timeBadge(r)}${[getGroup(r),...r.tags,r.folder].filter(Boolean).map(t=>'<span class="chip">'+esc(t)+'</span>').join('')}</div>
  ${timeControls(r)}
- <div class="summarybox"><h3>${ic('Sparkles',17)}${r.kind==='作者简介'?'作者简介摘要':r.kind==='手动'?'收藏摘要':r.summary?'正文摘录':'待补充正文'}</h3>
+ <div class="summarybox"><h3>${ic('Sparkles',17)}${captionReady(r)?'字幕提炼':r.kind==='作者简介'?'作者简介摘要':r.kind==='手动'?'收藏摘要':r.summary?'正文摘录':'待补充正文'}</h3>
  <p>${esc(r.summary||(autoVideo(r)?pendingExcerpt(r):'这条收藏只有标题或链接。添加文章、视频简介或字幕后，即可提取摘要。'))}</p>
  ${!r.summary?btn('edit','补充正文','Plus','textbtn',keyId(id)):''}
  </div>
  ${methods.length?'<div class="related"><h3>关联的创作方法</h3>'+methods.map(g=>btn('lesson',esc(g.title),'ChevronRight','',keyId(g.id))).join('')+'</div>':''}
  ${suggested.length?'<div class="related"><h3>按标题匹配的相关方法</h3>'+suggested.map(g=>btn('lesson',esc(g.title),'ChevronRight','',keyId(g.id))).join('')+'</div>':''}
- ${r.points?.length?`<h3>${r.kind==='作者简介'?'试做建议':'更多要点'}</h3><ul>${r.points.map(p=>'<li>'+esc(p)+'</li>').join('')}</ul>`:''}
+ ${captionSteps(r)}
+ ${!captionReady(r)&&r.points?.length?`<h3>${r.kind==='作者简介'?'试做建议':'更多要点'}</h3><ul>${r.points.map(p=>'<li>'+esc(p)+'</li>').join('')}</ul>`:''}
  ${r.reference?ext(r.reference[1],r.reference[0]):''}
  ${suggestion?`<h3>主题练习</h3><p>${esc(suggestion)}</p>`:''}
  ${r.body?`<details><summary>查看正文</summary><p class="raw">${esc(r.body)}</p></details>`:''}
@@ -3192,6 +3419,12 @@ function normalize(raw,old={},backup=false){
  if(!same){delete result.shortTitle;delete result.reference}
  if(backup){
   if(typeof raw.collectedAt==='string'&&Number.isFinite(Date.parse(raw.collectedAt))){result.collectedAt=new Date(raw.collectedAt).toISOString();result.captureFrozen=raw.captureFrozen===true}
+  if(raw.captureFrozen===true)result.captureFrozen=true
+  if(raw.fromBiliIntro===true)result.fromBiliIntro=true
+  if(raw.caption&&captionURL(result)){
+    const c=checkedCaption(raw.caption)
+    if(c)result.caption={...c,checkedAt:Number.isSafeInteger(raw.caption.checkedAt)?raw.caption.checkedAt:c.checkedAt}
+  }
   if(isPlan(raw))result.plan=structuredClone(raw.plan)
   if(['keep','hide'].includes(raw.visibility))result.visibility=raw.visibility
   for(let key of ['shortTitle','note','folder','duration'])result[key]=str(raw[key])
@@ -3207,10 +3440,11 @@ function saveForm(form){
  if(![raw.title,raw.body,raw.summary,web(raw.url)].some(str)){toast('请填写标题、有效链接或正文');return}
  raw.tags=raw.tags.split(/[，,、]/)
  const rec=normalize(raw,old)
- if(old?.collectedAt)rec.captureFrozen=true
+ if(old?.collectedAt||old?.caption||old?.fromBiliIntro||old?.source==='bili')rec.captureFrozen=true
+ if(old?.caption&&(old.url!==rec.url||old.summary!==rec.summary||old.body!==rec.body))delete rec.caption
  const same=state.items.find(r=>r.id!==id&&InboxIO.key(r)===InboxIO.key(rec))
  if(same){toast(same.deleted?'回收站已有这条收藏，请恢复':'已收藏这条内容，请编辑已有记录');return}
- if(old)Object.assign(old,rec);else state.items.unshift(rec)
+ if(old){if(old.caption&&!rec.caption)delete old.caption;Object.assign(old,rec)}else state.items.unshift(rec)
  close();date=today();delete state.editions[date];slideId='';updated();if(!old){const integrated=available().find(g=>g.extraIDs.includes(rec.id));navigate(integrated?'guide':'all');if(integrated)readLesson(integrated.id)}
  toast(!visible(rec)?'已保存，按时效规则移入「已隐藏」':rec.summary?'已保存收藏和摘要':'已保存，补充正文后可提取摘要')
 }
@@ -3303,7 +3537,7 @@ function backupLoad(merge,migrate=false){
    // Preserve untouched seed fields and their wire representation on migration.
    for(const key of Object.keys(original))if(r[key]===undefined)r[key]=original[key]
   }
-  state=DeskMerge.merge(baseline,imported,current)
+  state=mergeCaptionDesk(baseline,imported,current)
  }
  restore=null;close();updated();navigate('all');toast('已导入备份')
 }
@@ -3357,6 +3591,7 @@ document.addEventListener('click',async e=>{
  switch(act){
  case 'autoSetup':close();navigate('collector');break
  case 'autoFilter':autoSource=key;nShown=36;render();break
+ case 'captionRetry':retryCaptions();break
  case 'autoPref':changeAuto(key);break
  case 'autoRefresh':{
    const sent=Date.now();wakeAuto()
