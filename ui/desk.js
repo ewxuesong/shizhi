@@ -2771,13 +2771,13 @@ function relevant(item){
 
 // The desk owns eligibility and history. Only send a few canonical URLs to
 // the local extension. Never include notes, tokens, titles or a full library.
-const captionOutcomes={retry:'字幕检查未完成，将自动重试',ready:'已提炼字幕',weak:'字幕里未找到明确操作',none:'暂无可用字幕',gone:'视频或分集不可用',
+const captionOutcomes={retry:'字幕检查未完成，将自动重试',ready:'已提炼字幕',weak:'已获取字幕，未识别出明确的创作操作',none:'暂无可用字幕',gone:'视频或分集不可用',
  restricted:'当前账号无权读取此视频',large:'字幕过长，暂未处理',unverified:'未能核实字幕来源',expired:'字幕链接已失效'}
 const captionIssues={login:'请在此浏览器登录 B 站，再重试字幕。',limited:'B 站暂时限制访问，已暂停查询，稍后自动恢复。',
  network:'字幕服务暂时连不上，稍后自动重试。',format:'暂时无法识别字幕格式，稍后自动重试。'}
 const captionReady=r=>r?.caption?.status==='ready'&&Array.isArray(r.caption.steps)&&r.caption.steps.length>0
-const captionCapable=()=>typeof autoState?.config?.captions==='boolean'
-const captionOn=()=>!isLocal&&ready&&autoState?.config.enabled&&autoState.config.sources.bili&&autoState.config.captions
+const captionCapable=()=>typeof autoState?.config?.captions==='boolean'&&autoState.version!=='2.1.0'
+const captionOn=()=>!isLocal&&ready&&captionCapable()&&autoState?.config.enabled&&autoState.config.sources.bili&&autoState.config.captions
 const captionClock=t=>{
  const s=Math.max(0,Math.floor(t)),pad=n=>String(n).padStart(2,'0')
  return (s>=3600?Math.floor(s/3600)+':':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60)
@@ -2797,7 +2797,11 @@ function canCheckVideo(r){
 function checkedCaption(c){
  if(!c||!Object.hasOwn(captionOutcomes,c.status)||typeof c.status!=='string')return null
  const base={status:c.status,checkedAt:Date.now()}
- if(c.status!=='ready')return base
+ if(c.status!=='ready'){
+  if(c.status==='weak'&&Number.isInteger(c.count)&&c.count>0&&c.count<=20000)
+   return {...base,count:c.count,ai:c.ai===true,language:['中文','英文'].includes(c.language)?c.language:'其他语言'}
+  return base
+ }
  if(!Array.isArray(c.steps)||!c.steps.length||c.steps.length>6)return null
  const steps=[]
  for(const row of c.steps){
@@ -2869,7 +2873,9 @@ function finishCaptions(ticket,report){
   if(next.status==='ready'){
     row.summary=next.summary
     row.points=next.steps.map(s=>s.text)
-    row.kind='摘录'
+    // Distinct from a description excerpt so an older open desk cannot
+    // recalculate these points from the description on every sync.
+    row.kind='字幕提炼'
     meaningful=true
   }
   modified=true
@@ -2898,20 +2904,20 @@ function captionPanel(sw){
  const label=old?'更新扩展后启用':!autoState?'由电脑扩展处理':isLocal?'登录个人云空间后开始':
   !autoState.config.enabled||!autoState.config.sources.bili?'随 B 站采集暂停':!on?'已关闭':
   !navigator.onLine?'等待联网':issue?'等待恢复':captionTask?'正在查询字幕':waiting?'分批处理中':all.length?'本轮已完成':'等待新收藏'
- const note=old?'本机扩展版本较早。更新至 2.1.0 后，在扩展管理页点重新加载，再刷新拾知。':
+ const note=old?'本机扩展版本较早。更新至 2.1.1 后，在扩展管理页点重新加载，再刷新拾知。':
   !autoState?'在已安装新版扩展的电脑上登录 B 站和拾知。字幕要点会同步到这里。':
   issue||'保持拾知和 B 站登录，工作台可留在后台。优先查新收藏，再查设计、图像和视频教程。只同步提炼结果，不保存完整字幕。'
  const retry=on&&!captionTask&&(issue&&captionError!=='limited'||!waiting&&miss>0)
  return '<section class="caption-console"><div class="cap-top"><div><h3>'+ic('Video',18)+'B 站字幕提炼</h3><small role="status">'+label+'</small></div>'+
    (captionCapable()?sw('captions','B 站字幕自动提炼',autoState.config.captions):'')+'</div>'+
    (all.length?'<div class="cap-stats"><span><b>'+done+'</b>已提炼</span><span><b>'+waiting+'</b>待检查</span><span><b>'+miss+'</b>未提炼</span></div><progress aria-label="字幕检查进度" max="'+all.length+'" value="'+(all.length-waiting)+'"></progress>':'')+
-   '<p>'+esc(note)+'</p>'+(old?'<a href="./shizhi-collector.zip?v=210" download>下载新版扩展</a>':'')+
+   '<p>'+esc(note)+'</p>'+(old?'<a href="./shizhi-collector.zip?v=211" download>下载新版扩展</a>':'')+
    (retry?btn('captionRetry',issue?'重试字幕':'复查未提炼的视频','RefreshCcw','textbtn','',14):'')+'</section>'
 }
 function captionSteps(r){
  const c=r.caption
  if(!captionReady(r)){
-  const why=c&&captionOutcomes[c.status]
+  const why=c&&((c.status==='weak'&&c.count?c.count+' 段 · ':'')+captionOutcomes[c.status])
   return why?'<small class="cap-hint">'+esc(why)+(r.summary?' · 依据简介整理':'')+'</small>':''
  }
  const url=captionURL(r)
@@ -2923,7 +2929,7 @@ function captionSteps(r){
 
 // Re-evaluate only unedited machine excerpts. Keep the original description
 // available in the detail view, outside the guide and assistant evidence.
-const autoVideo=r=>r.source==='bili'&&(!!r.collectedAt||r.fromBiliIntro||captionReady(r))&&!r.captureFrozen&&!r.deleted&&r.kind==='摘录'&&!isPlan(r)
+const autoVideo=r=>r.source==='bili'&&(!!r.collectedAt||r.fromBiliIntro||captionReady(r))&&!r.captureFrozen&&!r.deleted&&(r.kind==='摘录'||r.kind==='字幕提炼'&&captionReady(r))&&!isPlan(r)
 function videoExtract(row){
  const title=str(row.title)
  const body=str(row.body)
@@ -2962,6 +2968,7 @@ function reviewCapture(row){
  const {summary,points}=captionReady(row)?{summary:row.caption.summary,points:row.caption.steps.map(s=>s.text)}:videoExtract(row)
  const text=[row.title,summary,...points].join(' ')
  const next={summary,points}
+ if(captionReady(row))next.kind='字幕提炼'
  if(/(?:\bmcp\b|本地文件|笔记库|双链笔记|Markdown|知识库)/i.test(row.title)&&
     !/影视|剪辑|分镜|动画|配音|转场|字幕|剪片|运镜/.test(row.title)){
    next.topic=/\bmcp\b/i.test(text)?'智能体':'效率工具'
@@ -3127,7 +3134,7 @@ function collectionPage(){
  const mobile=!linked&&matchMedia('(max-width:720px)').matches
  const mainButton=mobile?(isLocal?'<a href="?login&collector" class="dark">登录云空间</a>':btn('sync','立即同步','RefreshCcw','dark')):linked?(isLocal?`<a class="dark" href="?login&collector">${ic('CloudCheck')}登录云空间</a>`:
    btn('autoPref',on?'暂停采集':'开启自动采集',on?'Clock3':'Play','dark','data-key="enabled" data-auto-pref="enabled"')):
-   `<a href="./shizhi-collector.zip?v=210" download class="dark">${ic('Download',17)}下载电脑扩展</a>`
+   `<a href="./shizhi-collector.zip?v=211" download class="dark">${ic('Download',17)}下载电脑扩展</a>`
  const desc=mobile?'电脑浏览器负责采集。手机登录同一云空间，就能看到摘要和手册。想补收手机上的收藏，请先在电脑绑定收藏页。':!linked?'安装电脑扩展后，网页上新收藏的 AI 内容会自动归类、摘出要点，合并到相关手册。':
    isLocal?'登录后，扩展会把队列里的收藏交给私人云空间整理。未登录时仅暂存在扩展里。':
    !on?'开启后，已选平台的收藏会在这台电脑上整理，再同步到私人云空间。':
@@ -3141,7 +3148,7 @@ function collectionPage(){
    <li>刷新工作台和平台网页。在同一浏览器<a href="?login&collector">登录个人云空间</a>，回这里开启采集。自己的电脑可勾选「在这台设备保持登录」。</li>
    <li>如需补收手机收藏，在电脑打开自己的小红书或 B 站收藏页、X 书签页，点扩展里的「每小时检查此页」。每个平台可绑定一个页面，电脑浏览器运行且平台已登录时检查首屏内容。</li></ol>
    <p>微信 App 内收藏无法直接读取。请在电脑浏览器打开公众号文章，点「收进拾知」。B 站可在后台读取当前账号可用的字幕，按收藏链接的分集处理。没有字幕时保留简介，不下载音视频。平台改版或登录失效可能中断识别。</p>
-   ${linked||mobile?'<a href="./shizhi-collector.zip?v=210" download>重新下载扩展</a>':''}</details>`
+   ${linked||mobile?'<a href="./shizhi-collector.zip?v=211" download>重新下载扩展</a>':''}</details>`
  const sources=Object.entries(autoLabels).map(([k,text])=>{
   const records=roster.filter(r=>r.source===k), latest=Math.max(0,...records.map(r=>Date.parse(r.collectedAt)))
   return `<div class="intake-source">${logo(k)}<div><b>${sourceNames[k]}</b><small>${text}</small></div>
@@ -3429,7 +3436,7 @@ function normalize(raw,old={},backup=false){
   if(['keep','hide'].includes(raw.visibility))result.visibility=raw.visibility
   for(let key of ['shortTitle','note','folder','duration'])result[key]=str(raw[key])
   for(let key of ['starred','read','approx','deleted'])result[key]=raw[key]===true
-  result.points=safeTags(raw.points);result.kind=['作者简介','手动','摘录'].includes(raw.kind)?raw.kind:'手动'
+  result.points=safeTags(raw.points);result.kind=captionReady(result)&&raw.kind==='字幕提炼'?'字幕提炼':['作者简介','手动','摘录'].includes(raw.kind)?raw.kind:'手动'
   if(Array.isArray(raw.reference)&&web(raw.reference[1]))result.reference=[str(raw.reference[0]),web(raw.reference[1])]
  }
  return result
@@ -3578,7 +3585,7 @@ function exportList(){
  const rs=view==='topics'&&!query?activeRows():libraryRows(),title='收藏索引',d=today()
  if(view==='star'&&!query&&!rs.length)return saveBook(available().filter(g=>g.starred),'常用方法')
  if(!rs.length){toast('没有可以导出的内容');return}
- let text='# 拾知 · '+title+'　'+dateCN(d)+'\n\n'+rs.length+' 条收藏。视频摘要根据作者简介整理，练习为试做建议。\n\n'
+ let text='# 拾知 · '+title+'　'+dateCN(d)+'\n\n'+rs.length+' 条收藏。视频摘要根据可用字幕或作者简介整理，自动字幕可能有识别误差。\n\n'
  text+=rs.map((r,i)=>'## '+(i+1)+'. '+md(label(r))+'\n\n'+[sourceNames[r.source],md(r.author),getGroup(r),dateSaved(r),statusOf(r).label].filter(Boolean).join(' · ')+'\n\n'+md(r.summary||'待补充正文')+'\n\n'+(r.points?.length?(r.kind==='作者简介'?'试做建议':'要点')+'\n\n'+r.points.map(p=>'- '+md(p)).join('\n')+'\n\n':'')+(r.note?'笔记　'+md(r.note)+'\n\n':'')+(r.url?'[查看原文](<'+r.url+'>)\n\n':'')).join('')
  download('拾知-'+title+'-'+d+'.md',text)
 }
