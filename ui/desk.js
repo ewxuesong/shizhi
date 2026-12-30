@@ -1587,7 +1587,7 @@ async function start(){
   revision=current.revision;base=decodeDesk(current.data);state=structuredClone(base)
   if(isLocal&&!revision)state.editions[today()]=['camera-flight','clay-set','editorial-grid','match-cut','color-script']
   recoverDrafts()
-  ready=true;lastOK=Date.now();drawTop();render()
+  ready=true;lastOK=Date.now();drawTop();render();wakeAuto()
   if(launchAssistant)openAssistant()
   if(dirty||!revision)persist()
   else status('已同步','ok')
@@ -2506,6 +2506,7 @@ function openFinder(initial=''){
  const actions=[
   ['拾知助手','从收藏定制创作方案','Sparkles',()=>openAssistant()],
   ['添加收藏','粘贴文字或导入文件','Plus',()=>add()],
+  ['自动采集中心','连接浏览器扩展，查看收录记录','Inbox','collector'],
   ['动态课堂','查看分步讲解','ListVideo','classroom'],
   ['我的方案','继续上次的创作','WandSparkles','plans'],
   ['创作手册','查找可复用的方法','BookOpen','guide'],
@@ -2655,6 +2656,238 @@ function openFinder(initial=''){
  input.focus({preventScroll:true});input.select()
 }
 
+// Shared by the extension worker and the private desk. Reconstruct post URLs
+// from accepted identifiers. No arbitrary fields or signed URLs cross the bridge.
+function safeText(raw,limit){
+  if(typeof raw!=='string')return ''
+  return raw.slice(0,limit*2).normalize('NFC')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b\u202a-\u202e\u2066-\u2069]/g,'')
+    .replace(/(?:https?:\/\/|www\.)[^\s，。！？）】]+/gi,' ')
+    .replace(/\b(?:github_pat_|ghp_|sk-)[\w-]{12,}/ig,'[已隐藏]')
+    .replace(/(?:xsec_token|access_token|sessionid|api_key)=[^\s&，。]+/gi,'[已隐藏]')
+    .replace(/[ \t]+/g,' ').replace(/\n{3,}/g,'\n\n').trim().slice(0,limit)
+}
+function cleanCapture(raw){
+  if(!raw||typeof raw.url!=='string'||raw.url.length>4096)return null
+  let u
+  try{u=new URL(raw.url)}catch{return null}
+  if(u.protocol!=='https:'||u.username||u.password||u.port)return null
+  const {hostname:h,pathname:p,searchParams:q}=u
+  const source=raw.source
+  let url,id
+  if(source==='x'&&['x.com','twitter.com'].includes(h)){
+    const match=p.match(/^\/([a-z0-9_]{1,30}|i\/web)\/status\/(\d{1,25})(?:\/(?:photo|video)\/\d+)?\/?$/i)
+    if(match)url='https://x.com/'+match[1]+'/status/'+match[2]
+  }else if(source==='xhs'&&h==='www.xiaohongshu.com'){
+    id=p.match(/^\/(?:explore|discovery\/item|search_result|user\/profile\/[\w-]+)\/([\w-]{8,80})\/?$/)?.[1]
+    if(id)url='https://www.xiaohongshu.com/explore/'+id
+  }else if(source==='bili'&&h==='www.bilibili.com'){
+    id=p.match(/^\/(video\/(?:BV[\w]{6,24}|av\d+)|read\/cv\d+|opus\/\d+)\/?$/i)?.[1]
+    const part=q.get('p')
+    if(id)url='https://www.bilibili.com/'+id+(/^video/.test(id)&&/^\d{1,5}$/.test(part)&&Number(part)>1?'?p='+Number(part):'')
+  }else if(source==='wx'&&h==='mp.weixin.qq.com'){
+    const biz=q.get('__biz'),mid=q.get('mid'),idx=q.get('idx')||'1'
+    if(/^\/s\/[\w-]{5,100}\/?$/.test(p))url=u.origin+p.replace(/\/$/,'')
+    if(p==='/s'&&biz&&/^[a-z0-9+/=_-]{3,100}$/i.test(biz)&&mid&&/^\d{1,25}$/.test(mid)&&/^\d{1,4}$/.test(idx))
+      url=u.origin+'/s?'+new URLSearchParams({__biz:biz,mid,idx})
+  }
+  if(!url)return null
+  const body=safeText(raw.body,12000),title=safeText(raw.title,220)||body.slice(0,65)
+  if(!title)return null
+  const time=Date.parse(raw.savedAt)
+  const savedAt=new Date(Number.isFinite(time)&&time>946684800000&&time<=Date.now()+300000?time:Date.now()).toISOString()
+  return {source,url,title,author:safeText(raw.author,100),body,savedAt}
+}
+
+// Deliberately conservative. A source can be enabled without allowing a
+// whole personal reading list to leave the browser.
+function relevant(item){
+  const text=(item.title+' '+item.body).normalize('NFKC')
+  return /(?:^|[^a-z])(?:ai|agi|aigc|genai|llms?|gpt|gpts|lora|flux|sdxl|veo|sora|kling|runway|agents?|rag|mcp|vibe coding|dall.e)(?![a-z])|人工智能|智能体|机器学习|神经网络|生成式|扩散模型|语言模型|多模态|大模型|文生图|图生图|图生视频|文生视频|提示词|生图|生成视频|向量检索|智谱|通义千问|可灵|即梦|海螺视频|混元视频|文心一言|文心一格|通义灵码|豆包|通义万相|元宝大模型|OpenAI|ChatGPT|DeepSeek|Gemini|Midjourney|Claude|ComfyUI|Stable Diffusion|Qwen|Codex|Cursor AI|Hailuo|Seedance|Seedream|nano.?banana|HunyuanVideo|KlingAI|Wan2[.]|Vidu AI|Lovart|NotebookLM|Figma Make|Hugging ?Face|prompt engineering/i.test(text)
+}
+
+// This receiver lives inside the existing workbench. The extension never sees
+// GitHub credentials. Only validated additions flow into the normal sync path.
+let autoState=null, autoSource='', autoHandshake=false, autoBatch='', autoPing=0
+function sendAuto(type,fields={}){
+ if(window.top!==window||!location.origin||location.origin==='null')return
+ window.postMessage({...fields,type,channel:'shizhi-desk-v1'},location.origin)
+}
+function wakeAuto(){
+ if(!ready)return
+ sendAuto('ready',{private:!isLocal})
+ sendAuto('status')
+}
+function repaintAuto(){
+ if(view!=='collector'||!ready||modal.open)return
+ const help=$('#auto-help')?.open
+ const focus=document.activeElement?.closest?.('[data-auto-pref]')?.dataset.autoPref
+ main.innerHTML=collectionPage()
+ if(help&&$('#auto-help'))$('#auto-help').open=true
+ if(focus)main.querySelectorAll('[data-auto-pref]').forEach(el=>{if(el.dataset.autoPref===focus)el.focus({preventScroll:true})})
+}
+function ingestAuto(items){
+ const index=new Map(state.items.map(r=>[InboxIO.key(r),r]))
+ const arrival=new Date().toISOString()
+ let added=0,improved=0
+ for(const row of items){
+  const k=InboxIO.key(row), old=index.get(k)
+  if(!k||old?.deleted||old?.visibility==='hide'||old&&isPlan(old))continue
+  if(old){
+   // Never overwrite a manual edit. Enrich an empty card or an unmodified
+   // automatic excerpt when a longer, matching description is available.
+   if(!row.body||old.body&&(!old.collectedAt||old.captureFrozen||!row.body.startsWith(old.body)||row.body.length<=old.body.length))continue
+   if(old.captureFrozen)continue
+   const manual=old.summary&&(!old.collectedAt||old.kind!=='摘录')
+   const next=normalize({...row,title:old.title||row.title,author:old.author||row.author,
+    category:getGroup(old)==='其他'?'':getGroup(old),tags:old.tags,summary:manual?old.summary:''},old)
+   if(manual)Object.assign(next,{summary:old.summary,points:old.points,kind:old.kind})
+   if(old.reference)next.reference=old.reference
+   if(old.shortTitle)next.shortTitle=old.shortTitle
+   Object.assign(old,next,{collectedAt:arrival})
+   improved++
+  }else{
+   const fresh=normalize(row)
+   fresh.collectedAt=arrival
+   state.items.push(fresh);index.set(k,fresh);added++
+  }
+ }
+ if(added||improved){
+  delete state.history[today()];delete state.editions[today()]
+  persist()
+  if(!modal.open&&document.activeElement?.id!=='start-brief')render()
+  else if(!modal.open){
+   assess();makeBook()
+   document.activeElement?.addEventListener('blur',()=>setTimeout(()=>{if(!modal.open&&document.activeElement===document.body)render()},250),{once:true})
+  }
+  else{assess();makeBook()}
+  if(!modal.open)toast('自动采集 · 新增 '+added+' 条'+(improved?'，补全 '+improved+' 条':''))
+ }
+}
+async function handleAutoBatch(msg){
+ if(isLocal||!ready||!msg.batchId||typeof msg.batchId!=='string'||msg.batchId.length>100||autoBatch)return
+ autoBatch=msg.batchId
+ let ok=false
+ try{
+  if(!Array.isArray(msg.items)||!msg.items.length||msg.items.length>12)return
+  const items=msg.items.map(cleanCapture)
+  if(items.some(r=>!r))return
+  ingestAuto(items)
+  // A suspended worker can send the same batch again. Only a clean, confirmed
+  // cloud state can release these entries, never the local draft cache.
+  for(let step=0;step<80;step++){
+   if(working){await new Promise(resolve=>setTimeout(resolve,250));continue}
+   if(!dirty){ok=true;break}
+   if(!navigator.onLine)break
+   await syncNow()
+   if(tone==='error')break
+  }
+  if(ok){
+   const keys=new Set(base.items.map(r=>InboxIO.key(r)))
+   ok=items.every(r=>keys.has(InboxIO.key(r)))
+  }
+ }finally{
+  sendAuto('ack',{batchId:msg.batchId,ok})
+  autoBatch=''
+ }
+}
+window.addEventListener('message',event=>{
+ const m=event.data
+ if(event.origin!==location.origin||event.source!==window||window!==window.top||m?.channel!=='shizhi-auto-v1')return
+ if(m.type==='status'&&m.config?.sources&&typeof m.config.enabled==='boolean'){
+  const before=JSON.stringify(autoState)
+  autoState={config:m.config,pending:Math.max(0,+m.pending||0),version:str(m.version),issue:str(m.issue),lastSync:+m.lastSync||0}
+  autoPing=Date.now()
+  if(ready&&!autoHandshake){autoHandshake=true;sendAuto('ready',{private:!isLocal})}
+  if(before!==JSON.stringify(autoState))repaintAuto()
+ }else if(m.type==='batch')handleAutoBatch(m).catch(()=>toast('暂未完成采集，扩展将自动重试。'))
+})
+matchMedia('(max-width:720px)').addEventListener('change',repaintAuto)
+window.addEventListener('pageshow',wakeAuto)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakeAuto()})
+setInterval(()=>{
+ if(document.hidden||view!=='collector')return
+ if(autoState&&Date.now()-autoPing>35000){autoState=null;autoHandshake=false;repaintAuto()}
+ sendAuto('status')
+},15000)
+
+const autoLabels={xhs:'笔记详情页收藏',bili:'视频详情页确认收藏',x:'帖子加入书签',wx:'文章网页点「收进拾知」'}
+function autoRows(){
+ return activeRows().filter(r=>r.collectedAt&&!isPlan(r)&&(!autoSource||r.source===autoSource)&&matchesQuery(r))
+ .sort((a,b)=>Date.parse(b.collectedAt)-Date.parse(a.collectedAt))
+}
+function autoDate(v){
+ const when=new Date(v)
+ return Number.isFinite(when.getTime())?when.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):''
+}
+function collectionPage(){
+ const c=autoState?.config,linked=!!c,on=!!c?.enabled, pending=autoState?.pending||0
+ const rows=autoRows(),roster=activeRows().filter(r=>r.collectedAt&&!isPlan(r))
+ const sw=(k,label,value)=>`<button class="intake-toggle" type="button" data-do="autoPref" data-auto-pref="${k}" data-key="${k}" role="switch" aria-checked="${!!value}" aria-label="${esc(label)}"><i></i></button>`
+ const mobile=!linked&&matchMedia('(max-width:720px)').matches
+ const mainButton=mobile?(isLocal?'<a href="?login&collector" class="dark">登录云空间</a>':btn('sync','立即同步','RefreshCcw','dark')):linked?(isLocal?`<a class="dark" href="?login&collector">${ic('CloudCheck')}登录云空间</a>`:
+   btn('autoPref',on?'暂停采集':'开启自动采集',on?'Clock3':'Play','dark','data-key="enabled" data-auto-pref="enabled"')):
+   `<a href="./shizhi-collector.zip" download class="dark">${ic('Download',17)}下载电脑扩展</a>`
+ const desc=mobile?'电脑浏览器负责采集。手机登录同一云空间，就能看到摘要和手册。想补收手机上的收藏，请先在电脑绑定收藏页。':!linked?'安装电脑扩展后，网页上新收藏的 AI 内容会自动归类、摘出要点，合并到相关手册。':
+   isLocal?'登录后，扩展会把队列里的收藏交给私人云空间整理。未登录时仅暂存在扩展里。':
+   !on?'开启后，已选平台的收藏会在这台电脑上整理，再同步到私人云空间。':
+   autoState.issue|| (pending?'等待云端确认。断网或登录过期时，内容会暂存在这台电脑。':
+   '新收藏会在本机提取要点并归类。有足够内容时，相关做法会合并到创作手册。')
+ const second=mobile?'':!linked?btn('autoRefresh','检测扩展','RefreshCcw','soft'):
+   pending&&on&&!isLocal?btn('autoRetry','立即重试','RefreshCcw','soft'):isLocal?btn('autoPref',on?'暂停采集':'先采集到本机队列',on?'Clock3':'Inbox','soft','data-key="enabled" data-auto-pref="enabled"'):''
+ const status=mobile?(isLocal?'本机体验空间':'个人云空间'):!linked?'此浏览器未连接扩展':!on?'已暂停':isLocal?'等待登录':pending?pending+' 条待同步':'已开启'
+ const guide=`<details id="auto-help" ${!linked&&!mobile?'open':''}><summary>${ic('Monitor',17)}安装与跨设备补收${ic('ChevronDown',16)}</summary>
+   <ol><li>电脑下载并解压扩展。在 Chrome 地址栏打开 <code>chrome://extensions/</code>，Edge 用 <code>edge://extensions/</code>。开启开发者模式，点「加载已解压的扩展程序」，选择含 manifest.json 的文件夹。</li>
+   <li>刷新工作台和平台网页。在同一浏览器<a href="?login&collector">登录个人云空间</a>，回这里开启采集。自己的电脑可勾选「在这台设备保持登录」。</li>
+   <li>如需补收手机收藏，在电脑打开自己的小红书或 B 站收藏页、X 书签页，点扩展里的「每小时检查此页」。每个平台可绑定一个页面，电脑浏览器运行且平台已登录时检查首屏内容。</li></ol>
+   <p>微信 App 内收藏无法直接读取。请在电脑浏览器打开公众号文章，点「收进拾知」。视频仅提取网页可见的简介。平台改版或登录失效可能中断识别。</p>
+   ${linked||mobile?'<a href="./shizhi-collector.zip" download>重新下载扩展</a>':''}</details>`
+ const sources=Object.entries(autoLabels).map(([k,text])=>{
+  const records=roster.filter(r=>r.source===k), latest=Math.max(0,...records.map(r=>Date.parse(r.collectedAt)))
+  return `<div class="intake-source">${logo(k)}<div><b>${sourceNames[k]}</b><small>${text}</small></div>
+    <div class="intake-total">${records.length?records.length+' 条':'暂无记录'}<small>${latest?autoDate(latest):''}</small></div>
+    ${linked?sw(k,sourceNames[k],c.sources[k]):''}</div>`
+ }).join('')
+ const byRecord=new Map()
+ for(const g of available())for(const id of g.extraIDs)if(!byRecord.has(id))byRecord.set(id,g)
+ seq=rows.map(r=>r.id)
+ const cards=rows.slice(0,nShown).map(r=>{
+   const g=byRecord.get(r.id), k=keyId(r.id)
+   const quick=g?btn('lesson','读合并手册','BookOpen','textbtn',keyId(g.id),15):
+    r.summary&&canRecommend(r)?btn('assistant','用它做方案','Sparkles','textbtn',k,15):''
+   return `<article class="intake-item"><div>${logo(r.source)}${esc(sourceNames[r.source])} · ${autoDate(r.collectedAt)}<span>${esc(getGroup(r))}</span></div>
+     <h3>${btn('open',esc(label(r)),'','',k)}</h3><p>${esc(r.summary||(r.body?'可用文字较少，暂不生成摘要。':'待补正文 · 目前只读到标题，暂不生成摘要。'))}</p>
+     <footer>${btn('open','查看收藏','ArrowUpRight','textbtn',k,15)}${quick}</footer></article>`
+ }).join('')
+ const tabs=['',...Object.keys(autoLabels)].map(k=>btn('autoFilter',k?sourceNames[k]:'全部','',autoSource===k?'active':'','data-key="'+k+'" aria-pressed="'+(k===autoSource)+'"')).join('')
+ return `<div class="intake${mobile?' is-reader':''}">
+   <div class="sectionbar"><h2>自动采集中心</h2><span class="intake-light ${on&&!isLocal&&!pending?'is-on':''}">${status}</span></div>
+   <section class="intake-hero"><div>
+     <h3>${mobile?'在手机看摘要':!linked?'照常收藏，拾知来整理。':isLocal?'连接你的私人收藏':!on?'选择来源，开始采集':pending?'正在同步 '+pending+' 条收藏':'正在接收新收藏'}</h3>
+     <p>${esc(desc)}</p><div class="intake-actions">${mainButton}${second}</div>
+     ${linked?'<small>扩展 '+esc(autoState.version)+(autoState.lastSync?' · 最近同步 '+autoDate(autoState.lastSync):'')+'</small>':''}
+   </div></section>
+   ${guide}
+   <div class="intake-columns">
+   <section class="intake-config"><h3>采集来源</h3>${sources}
+    ${linked?`<div class="intake-options">${[['aiOnly','只收 AI 相关内容','按标题和正文关键词筛选，可能漏掉没有明显关键词的收藏。'],['lists','收藏页补收','只读可确认属于本人的页面，也会收录当前屏幕上以前的收藏。'],['autoOpen','自动打开工作台','有待同步内容时，允许在后台打开拾知标签页。']].map(([key,label,note])=>`<div><div><b>${label}</b><small>${note}</small></div>${sw(key,label,c[key])}</div>`).join('')}</div>`:''}
+    <p class="intake-safe">${ic('ShieldCheck',17)}扩展不会保存 GitHub 令牌。云端大模型只在你核对片段并确认后调用。</p></section>
+   <section class="intake-results"><h3>最近收录 <small>${rows.length}</small></h3>
+    <div class="filters">${tabs}</div>
+    ${cards||`<div class="intake-blank">${ic('Inbox',30)}<b>${query||autoSource?'没有匹配的采集记录':isLocal?'登录后查看私人采集记录':'新收藏会出现在这里'}</b>
+     <p>${query||autoSource?'试试其他来源或关键词。':isLocal?'手机和电脑登录同一云空间，即可共享整理结果。':'有正文的收藏会显示摘要。内容过时后，可在「时效管理」里复核。'}</p>
+     ${isLocal?'<a href="?login&collector">登录云空间</a>':btn('nav','查看灵感收藏','LibraryBig','textbtn','data-key="all"',16)}</div>`}
+    ${rows.length>nShown?btn('moreRows','加载更多','ChevronDown','soft load'):''}
+   </section></div></div>`
+}
+function changeAuto(key){
+ if(!autoState)return
+ const c=autoState.config
+ const change=Object.hasOwn(autoLabels,key)?{sources:{[key]:!c.sources[key]}}:{[key]:!c[key]}
+ sendAuto('settings',{config:change})
+}
+
+
 function drawTop(){
  topbar.innerHTML=ib('menu','展开或收起侧栏','PanelLeft','','20','menu-toggle')+`<div class="find">${ic('Search',18)}<input id="q" type="search" aria-label="搜索" autocomplete="off"><button type="button" class="opensearch" data-do="finder" aria-label="全局搜索" title="搜索手册、课堂、收藏和方案"><span>全局</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl'} K</kbd></button></div><div class="grow"></div>`+
  (isLocal?btn('login','<span>登录云空间</span>','CloudCheck','cloudgate','aria-label="登录云空间"',18):btn('sync','','','syncbtn','data-cloud aria-live="polite"'))+
@@ -2673,6 +2906,7 @@ function renderSidebar(){
  ${nav('all','灵感收藏',ic('LibraryBig',19),items.length)}
  ${nav('star','我的星标',ic('Star',19),items.filter(x=>x.starred).length+available().filter(g=>g.starred).length)}
  ${nav('topics','能力地图',ic('Layers3',19))}
+ ${nav('collector','自动采集',ic('Inbox',19))}
  ${nav('aging','时效管理',ic('CalendarClock',19),listed().length-items.length)}
  </nav><section><h4>内容来源</h4>${Object.entries(sourceNames).map(([k,v])=>{let count=items.filter(r=>r.source===k).length;return k==='other'&&!count?'':nav(k,v,logo(k),count)}).join('')}</section>
  <section class="shortcuts"><h4>快捷操作</h4>
@@ -2739,6 +2973,7 @@ function matchesQuery(r){
  return query.trim().toLowerCase().split(/\s+/).every(k=>hay.includes(k))
 }
 function libraryRows(){
+ if(view==='collector')return autoRows()
  if(view==='aging')return listed().filter(r=>statusOf(r).status===ageTab&&matchesQuery(r)).sort((a,b)=>Number(!!b.visibility)-Number(!!a.visibility)||new Date(b.savedAt)-new Date(a.savedAt))
  let items=activeRows().filter(r=>{
   if(view==='plans'&&!isPlan(r))return false
@@ -2777,13 +3012,15 @@ function render(){
  $('#q').setAttribute('aria-label',$('#q').placeholder)
  main.dataset.view=view
  main.classList.toggle('managing',view==='aging')
- if(mode)main.innerHTML=bookPage()
+ if(view==='collector')main.innerHTML=collectionPage()
+ else if(mode)main.innerHTML=bookPage()
  else if(!query&&view==='topics')main.innerHTML=topicsView()
  else if(view==='plans')main.innerHTML=projectPage(libraryRows())
  else main.innerHTML=sectionList(libraryRows())
  if(volatile)main.insertAdjacentHTML('afterbegin','<div class="notice">浏览器暂时无法保存，更改后请导出备份。</div>')
 }
 function navigate(k,term=''){
+ autoSource='';if(k==='collector')wakeAuto()
  slideId='';homeTopic='';bookFilter='全部';bookGroup='';planFilter='全部';planOrder='最近更新';returnScroll=0
  if(document.body.classList.contains('menu-open'))updateTray(false)
  if(k==='aging')ageTab=term||listed().some(r=>!visible(r))?'hidden':'check'
@@ -2874,6 +3111,7 @@ function normalize(raw,old={},backup=false){
  let result={...old,...input,topic:groups.includes(g)?'图像与视频':g,group:groups.includes(g)?g:'',tags:input.tags.length?input.tags:d.tags,ai:d.ai,summary:summary||d.summary,kind:same?old.kind:summary?'手动':'摘录',points:same?old.points:summary?[]:d.points,id:old.id||crypto.randomUUID(),savedAt:old.savedAt||(Number.isFinite(Date.parse(raw.savedAt))?new Date(raw.savedAt).toISOString():new Date().toISOString())}
  if(!same){delete result.shortTitle;delete result.reference}
  if(backup){
+  if(typeof raw.collectedAt==='string'&&Number.isFinite(Date.parse(raw.collectedAt))){result.collectedAt=new Date(raw.collectedAt).toISOString();result.captureFrozen=raw.captureFrozen===true}
   if(isPlan(raw))result.plan=structuredClone(raw.plan)
   if(['keep','hide'].includes(raw.visibility))result.visibility=raw.visibility
   for(let key of ['shortTitle','note','folder','duration'])result[key]=str(raw[key])
@@ -2889,6 +3127,7 @@ function saveForm(form){
  if(![raw.title,raw.body,raw.summary,web(raw.url)].some(str)){toast('请填写标题、有效链接或正文');return}
  raw.tags=raw.tags.split(/[，,、]/)
  const rec=normalize(raw,old)
+ if(old?.collectedAt)rec.captureFrozen=true
  const same=state.items.find(r=>r.id!==id&&InboxIO.key(r)===InboxIO.key(rec))
  if(same){toast(same.deleted?'回收站已有这条收藏，请恢复':'已收藏这条内容，请编辑已有记录');return}
  if(old)Object.assign(old,rec);else state.items.unshift(rec)
@@ -2901,7 +3140,7 @@ function add(text=''){
  <label class="field">分享文字、链接或正文<textarea id="paste" rows="7" autofocus placeholder="粘贴小红书笔记、B 站简介、公众号正文、X 帖子或采集助手复制的内容。多篇正文之间用单独一行 --- 分隔。">${esc(text)}</textarea></label>
  <label id="filebox">${ic('FileUp',23)}<b>导入收藏或旧版备份</b><small>JSON、CSV、TSV、TXT、Markdown、HTML 书签</small><input type="file" id="upload" accept=".json,.csv,.tsv,.txt,.md,.html,.htm" multiple></label>
  <small>${isLocal?'本机体验空间只保存在当前浏览器。如需多端同步，请先登录云空间再添加收藏。':'正文在浏览器内归并、去重。收藏同步到私人云空间。也可在此上传旧版 JSON 备份。'}</small>
- <details><summary>如何从平台收藏夹批量导入？</summary><p>在 Chrome 扩展管理中加载随附的 collector 文件夹。在已登录的收藏页打开「拾知 · AI 收藏助手」，选择「本页列表」，勾选需要的内容后复制并粘贴到这里。微信文章可先用浏览器打开，或直接复制正文。</p></details>
+ <div>${btn('autoSetup','以后自动收录新收藏','Inbox','textbtn')}<small>安装电脑扩展后，无需重复粘贴。</small></div>
  </div><div class="dialogfoot">${btn('close','取消','','soft')}${btn('preview','预览导入','','primary')}</div>`)
 }
 let staged=[],restore=null
@@ -3036,6 +3275,14 @@ document.addEventListener('click',async e=>{
  if(!el)return
  let {do:act,id,key}=el.dataset
  switch(act){
+ case 'autoSetup':close();navigate('collector');break
+ case 'autoFilter':autoSource=key;nShown=36;render();break
+ case 'autoPref':changeAuto(key);break
+ case 'autoRefresh':{
+   const sent=Date.now();wakeAuto()
+   setTimeout(()=>{if(view==='collector')toast(autoPing>=sent?'扩展已连接':'未检测到扩展。安装后请刷新此页。')},950);break
+ }
+ case 'autoRetry':sendAuto('retry');wakeAuto();toast('已请求重试');break
  case 'close':close();break
  case 'applyStep':openAssistant(id,false,Number(key));break
  case 'assistant':openAssistant(id);break
