@@ -1691,3 +1691,7 @@ dialog.study .dialoghead,dialog.study .dialogfoot{background:var(--paper)}
  .intake-item h3 button{font-size:16px}
 }
 @media(prefers-reduced-motion:reduce){.intake-toggle i{transition:none}}
+.intake-points{color:var(--sub);font-size:14px;line-height:1.75;margin:7px 0;padding-left:1.45em;list-style:disc}
+.intake-points li{margin:3px 0;padding-left:2px}
+.intake-points li::marker{color:var(--orange)}
+.intake-results h3 small{display:inline-block;white-space:normal;line-height:1.6}

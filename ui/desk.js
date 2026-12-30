@@ -1239,7 +1239,8 @@ function cleanBook(value){
 function makeBook(){
  const rows=state.items.filter(canRecommend)
  const extras=rows.filter(r=>!isPlan(r)).filter(r=>r.body||r.summary&&(!coreRows.has(r.id)||r.kind!=='作者简介')&&!(isLocal&&originals.get(r.id)?.summary===r.summary))
- compiled=Studio.compile(SEED.guides,rows,extras,state.book)
+ compiled=Studio.compile(SEED.guides,rows,extras.map(cleanEvidence),state.book)
+ for(const g of compiled)applyCaptureGuide(g)
  if(isLocal)for(const g of compiled){
   if(g.kind==='field')g.refs.push(...rows.filter(r=>r.guideId===g.id&&!g.refs.includes(r)))
  }
@@ -1555,6 +1556,7 @@ async function syncNow(manual=false){
     const latest=decodeDesk(incoming.data)
     state=dirty?DeskMerge.merge(base,state,latest):structuredClone(latest)
     base=latest;revision=incoming.revision
+    if(reviewArrivals()){changed++;dirty=true}
     if(dirty)stash()
     updateVisible()
    }
@@ -1587,6 +1589,7 @@ async function start(){
   revision=current.revision;base=decodeDesk(current.data);state=structuredClone(base)
   if(isLocal&&!revision)state.editions[today()]=['camera-flight','clay-set','editorial-grid','match-cut','color-script']
   recoverDrafts()
+  if(reviewArrivals())dirty=true
   ready=true;lastOK=Date.now();drawTop();render();wakeAuto()
   if(launchAssistant)openAssistant()
   if(dirty||!revision)persist()
@@ -1774,7 +1777,7 @@ window.addEventListener('pagehide',()=>{dismissAuth();stopThinking();router.disc
 let thinking=null, draft=null, picked=new Set(), anchor=null
 const usedFragments=new WeakMap()
 const launchText='选择参考材料'
-const allowedRows=()=>activeRows().filter(r=>canRecommend(r)&&!isPlan(r))
+const allowedRows=()=>activeRows().filter(r=>canRecommend(r)&&!isPlan(r)&&(!autoVideo(r)||r.summary)).map(cleanEvidence)
 const starterIdeas=[
  ['风景图做 6 秒电影感运镜','运镜分层','portal'],
  ['咖啡新品 15 秒竖屏广告','短片分镜',2],
@@ -2706,6 +2709,78 @@ function relevant(item){
   return /(?:^|[^a-z])(?:ai|agi|aigc|genai|llms?|gpt|gpts|lora|flux|sdxl|veo|sora|kling|runway|agents?|rag|mcp|vibe coding|dall.e)(?![a-z])|人工智能|智能体|机器学习|神经网络|生成式|扩散模型|语言模型|多模态|大模型|文生图|图生图|图生视频|文生视频|提示词|生图|生成视频|向量检索|智谱|通义千问|可灵|即梦|海螺视频|混元视频|文心一言|文心一格|通义灵码|豆包|通义万相|元宝大模型|OpenAI|ChatGPT|DeepSeek|Gemini|Midjourney|Claude|ComfyUI|Stable Diffusion|Qwen|Codex|Cursor AI|Hailuo|Seedance|Seedream|nano.?banana|HunyuanVideo|KlingAI|Wan2[.]|Vidu AI|Lovart|NotebookLM|Figma Make|Hugging ?Face|prompt engineering/i.test(text)
 }
 
+// Re-evaluate only unedited machine excerpts. Keep the original description
+// available in the detail view, outside the guide and assistant evidence.
+const autoVideo=r=>r.source==='bili'&&!!r.collectedAt&&!r.captureFrozen&&!r.deleted&&r.kind==='摘录'&&!isPlan(r)
+function videoExtract(row){
+ const title=str(row.title)
+ const body=str(row.body)
+ const canonical=v=>v.normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu,'').toLowerCase()
+ const promo=/一键三连|点赞.{0,6}(收藏|转发|关注)|(?:评论区|置顶评论).{0,16}(查看|下载|领取|获取|自取|回复|链接|见)|(?:看|见|去|在|移步|戳|请到|查看|私信).{0,5}(?:评论区|置顶|主页)|(?:私信|扫码|进群|加群|找我).{0,9}(?:领|获取|咨询|回复)|^(?:支持一下|谢谢|感谢观看|关注我|求关注|求赞|欢迎关注|大家好|下期见|订阅频道|领取地址|下载地址|视频同款|资料链接|购买链接|交流群)|(?:震撼首发|零折腾|全网最|史上最强|彻底省去|最省额度)|follow me|subscribe to/i
+ const credit=/^(?:本视频|本片|这段视频).{0,10}(?:录屏|配音|字幕|旁白).{0,8}(?:展示|演示|呈现)|^(?:说明|声明|注|提示|制作说明|特别说明)?\s*[：:]?\s*(?:此|本|该|这[段个条])?(?:视频|期视频|片|作品|内容).{0,18}(?:包含|含有|含|涉及|采用|使用|借助|由).{0,15}(?:辅助配音|AI配音|AI辅助|智能配音|AI生成|合成声音|AI合成|AI制作)|^(?:配音|录屏|拍摄|背景音乐|字幕|剪辑|封面|BGM|音效|旁白)\s*[：:]/i
+ const parts=[], seen=new Set([canonical(title)])
+ for(const piece of body.split(/\n+|(?<=[。！？；])|(?<=[.!?;])\s+/)){
+  let s=piece.trim().replace(/^(?:[-•*>]+\s*|\d{1,2}[、.)）]\s+|第.{1,3}步[：:]\s*)/,'').trim()
+  if(!s||promo.test(s)||credit.test(s)||/[:：？?]$|^【[^】]+】[。！!]*$|^(?:#\S+\s*)+$/.test(s))continue
+  s=s.replace(/^(?:这期|本期|今天)(?:视频)?(?:直接|给大家|来)?(?:演示|分享|介绍|展示|教你|教大家)(?:一下)?(?:如何|怎么)?/,'')
+     .replace(/(?:——|，)(?:甚至|你现在看到|记得|欢迎关注).*$/,'').trim()
+     .replace(/，(?:隐私(?:绝对|完全|永远|不出)|绝无风险|保证成功|永久免费).*$/,'。')
+  const key=canonical(s)
+  if(key.length<7||seen.has(key)||!/\p{L}/u.test(key))continue
+  seen.add(key);parts.push(s)
+ }
+ if(!parts.length)return {summary:'',points:[]}
+ // Explanations frequently include a sequence of actions in one sentence.
+ // Split only at a real lead-in followed by an explicit enumeration.
+ const steps=parts[0].match(/^(.{7,75}?)[：:](.{15,240})$/u)
+ if(steps&&/[、；]/.test(steps[2])&&!/，(?:否则|除非|但|不要|不能)/.test(steps[2])){
+  const picks=steps[2].split(/、|，(?=最后|然后|接着|再将|再把)/).map(v=>v.trim()).filter(Boolean)
+  if(picks.length>=2&&picks.length<=5&&picks.every(v=>canonical(v).length>=5)){
+   return {summary:steps[1].trim()+'。',points:[...picks,...parts.slice(1)].slice(0,5)}
+  }
+ }
+ if(parts.every(p=>p.length<=150)&&parts.length<=5){
+  return {summary:parts[0],points:parts.slice(1)}
+ }
+ const {summary,points}=Digest.analyze({title,body:parts.join('\n')})
+ return {summary,points}
+}
+function reviewCapture(row){
+ if(!autoVideo(row))return false
+ const {summary,points}=videoExtract(row)
+ const text=[row.title,summary,...points].join(' ')
+ const next={summary,points}
+ if(/(?:\bmcp\b|本地文件|笔记库|双链笔记|Markdown|知识库)/i.test(row.title)&&
+    !/影视|剪辑|分镜|动画|配音|转场|字幕|剪片|运镜/.test(row.title)){
+   next.topic=/\bmcp\b/i.test(text)?'智能体':'效率工具'
+   next.group=''
+ }
+ if(Object.keys(next).every(k=>JSON.stringify(next[k])===JSON.stringify(row[k])))return false
+ Object.assign(row,next)
+ return true
+}
+function reviewArrivals(){
+ let changed=false
+ for(const row of state.items)if(reviewCapture(row))changed=true
+ if(changed){delete state.editions[today()];delete state.history[today()]}
+ return changed
+}
+function applyCaptureGuide(g){
+ if(g.kind!=='extract'||g.extraIDs.length!==1)return
+ const row=g.refs.find(r=>r.id===g.extraIDs[0])
+ if(!row||!autoVideo(row)||!row.summary)return
+ // Keep all the author's actionable fragments in original order. Generic
+ // scoring is for combining multiple sources, and can hide a short step.
+ g.lead=row.summary
+ g.additions=row.points.map(p=>[g.additions.find(([,t])=>t===p)?.[0]||'要点',p])
+}
+const cleanEvidence=r=>autoVideo(r)?{...r,body:''}:r
+function pendingExcerpt(r){
+ if(!autoVideo(r))return r.body?'可用文字较少，暂不生成摘要。':'待补正文 · 目前只读到标题，暂不生成摘要。'
+ if(!r.body)return '待补正文 · 打开已收藏的 B 站视频时，扩展会尝试补收简介。'
+ return /[\p{L}\p{N}]/u.test(r.body)?'待补正文 · 简介缺少可提炼的内容，已保留原文。':'待补正文 · 视频没有可用简介。'
+}
+
 // This receiver lives inside the existing workbench. The extension never sees
 // GitHub credentials. Only validated additions flow into the normal sync path.
 let autoState=null, autoSource='', autoHandshake=false, autoBatch='', autoPing=0
@@ -2736,7 +2811,7 @@ function ingestAuto(items){
   if(old){
    // Never overwrite a manual edit. Enrich an empty card or an unmodified
    // automatic excerpt when a longer, matching description is available.
-   if(!row.body||old.body&&(!old.collectedAt||old.captureFrozen||!row.body.startsWith(old.body)||row.body.length<=old.body.length))continue
+   if(!row.body||old.body&&(!old.collectedAt||old.captureFrozen||(!row.body.startsWith(old.body)&&!(autoVideo(old)&&!old.summary))||row.body.length<=old.body.length))continue
    if(old.captureFrozen)continue
    const manual=old.summary&&(!old.collectedAt||old.kind!=='摘录')
    const next=normalize({...row,title:old.title||row.title,author:old.author||row.author,
@@ -2745,10 +2820,12 @@ function ingestAuto(items){
    if(old.reference)next.reference=old.reference
    if(old.shortTitle)next.shortTitle=old.shortTitle
    Object.assign(old,next,{collectedAt:arrival})
+   reviewCapture(old)
    improved++
   }else{
    const fresh=normalize(row)
    fresh.collectedAt=arrival
+   reviewCapture(fresh)
    state.items.push(fresh);index.set(k,fresh);added++
   }
  }
@@ -2850,13 +2927,16 @@ function collectionPage(){
  }).join('')
  const byRecord=new Map()
  for(const g of available())for(const id of g.extraIDs)if(!byRecord.has(id))byRecord.set(id,g)
- seq=rows.map(r=>r.id)
- const cards=rows.slice(0,nShown).map(r=>{
+ const summaryCount=rows.filter(r=>r.summary).length
+ const sorted=[...rows.filter(r=>r.summary),...rows.filter(r=>!r.summary)]
+ seq=sorted.map(r=>r.id)
+ const cards=sorted.slice(0,nShown).map(r=>{
    const g=byRecord.get(r.id), k=keyId(r.id)
-   const quick=g?btn('lesson','读合并手册','BookOpen','textbtn',keyId(g.id),15):
+   const quick=g?btn('lesson','阅读手册','BookOpen','textbtn',keyId(g.id),15):
     r.summary&&canRecommend(r)?btn('assistant','用它做方案','Sparkles','textbtn',k,15):''
    return `<article class="intake-item"><div>${logo(r.source)}${esc(sourceNames[r.source])} · ${autoDate(r.collectedAt)}<span>${esc(getGroup(r))}</span></div>
-     <h3>${btn('open',esc(label(r)),'','',k)}</h3><p>${esc(r.summary||(r.body?'可用文字较少，暂不生成摘要。':'待补正文 · 目前只读到标题，暂不生成摘要。'))}</p>
+     <h3>${btn('open',esc(label(r)),'','',k)}</h3><p>${esc(r.summary||pendingExcerpt(r))}</p>
+     ${autoVideo(r)&&r.points?.length?'<ul class="intake-points">'+r.points.map(p=>'<li>'+esc(p)+'</li>').join('')+'</ul>':''}
      <footer>${btn('open','查看收藏','ArrowUpRight','textbtn',k,15)}${quick}</footer></article>`
  }).join('')
  const tabs=['',...Object.keys(autoLabels)].map(k=>btn('autoFilter',k?sourceNames[k]:'全部','',autoSource===k?'active':'','data-key="'+k+'" aria-pressed="'+(k===autoSource)+'"')).join('')
@@ -2872,7 +2952,7 @@ function collectionPage(){
    <section class="intake-config"><h3>采集来源</h3>${sources}
     ${linked?`<div class="intake-options">${[['aiOnly','只收 AI 相关内容','按标题和正文关键词筛选，可能漏掉没有明显关键词的收藏。'],['lists','收藏页补收','只读可确认属于本人的页面，也会收录当前屏幕上以前的收藏。'],['autoOpen','自动打开工作台','有待同步内容时，允许在后台打开拾知标签页。']].map(([key,label,note])=>`<div><div><b>${label}</b><small>${note}</small></div>${sw(key,label,c[key])}</div>`).join('')}</div>`:''}
     <p class="intake-safe">${ic('ShieldCheck',17)}扩展不会保存 GitHub 令牌。云端大模型只在你核对片段并确认后调用。</p></section>
-   <section class="intake-results"><h3>最近收录 <small>${rows.length}</small></h3>
+   <section class="intake-results"><h3>最近收录 <small>${rows.length}${rows.length?' · 已提炼 '+summaryCount+' · 待补正文 '+(rows.length-summaryCount):''}</small></h3>
     <div class="filters">${tabs}</div>
     ${cards||`<div class="intake-blank">${ic('Inbox',30)}<b>${query||autoSource?'没有匹配的采集记录':isLocal?'登录后查看私人采集记录':'新收藏会出现在这里'}</b>
      <p>${query||autoSource?'试试其他来源或关键词。':isLocal?'手机和电脑登录同一云空间，即可共享整理结果。':'有正文的收藏会显示摘要。内容过时后，可在「时效管理」里复核。'}</p>
@@ -3048,12 +3128,12 @@ function detail(id){
  show(idx>=0?'阅读 '+(idx+1)+' / '+seq.length:'收藏详情',`
  <div class="dialogbody reading">${returnPlan?btn('planBack','返回创作方案','ArrowLeft','textbtn'):''}${meta(r)}
  <h1>${esc(label(r))}</h1>
- <div class="detail-actions">${!isPlan(r)&&canRecommend(r)&&(r.body||r.summary)?btn('assistant','用这条做方案','Sparkles','soft',keyId(id),15):''}${isPlan(r)?btn('resumePlan','继续创作','Sparkles','soft',keyId(id)):''}${ext(r.url,r.source==='bili'?'打开原视频'+(r.duration?' · '+r.duration:''):'打开原文')}${ib('star',r.starred?'取消星标':'加星标','Star',keyId(id),19,r.starred?'gold':'')}${ib('edit','编辑收藏','Pencil',keyId(id))}${ib('remove','移到回收站','Trash2',keyId(id))}</div>
+ <div class="detail-actions">${!isPlan(r)&&canRecommend(r)&&(cleanEvidence(r).body||r.summary)?btn('assistant','用这条做方案','Sparkles','soft',keyId(id),15):''}${isPlan(r)?btn('resumePlan','继续创作','Sparkles','soft',keyId(id)):''}${ext(r.url,r.source==='bili'?'打开原视频'+(r.duration?' · '+r.duration:''):'打开原文')}${ib('star',r.starred?'取消星标':'加星标','Star',keyId(id),19,r.starred?'gold':'')}${ib('edit','编辑收藏','Pencil',keyId(id))}${ib('remove','移到回收站','Trash2',keyId(id))}</div>
  ${r.shortTitle?`<p class="original">原标题　${esc(r.title)}</p>`:''}
  <div class="detailchips">${timeBadge(r)}${[getGroup(r),...r.tags,r.folder].filter(Boolean).map(t=>'<span class="chip">'+esc(t)+'</span>').join('')}</div>
  ${timeControls(r)}
  <div class="summarybox"><h3>${ic('Sparkles',17)}${r.kind==='作者简介'?'作者简介摘要':r.kind==='手动'?'收藏摘要':r.summary?'正文摘录':'待补充正文'}</h3>
- <p>${esc(r.summary||'这条收藏只有标题或链接。添加文章、视频简介或字幕后，即可提取摘要。')}</p>
+ <p>${esc(r.summary||(autoVideo(r)?pendingExcerpt(r):'这条收藏只有标题或链接。添加文章、视频简介或字幕后，即可提取摘要。'))}</p>
  ${!r.summary?btn('edit','补充正文','Plus','textbtn',keyId(id)):''}
  </div>
  ${methods.length?'<div class="related"><h3>关联的创作方法</h3>'+methods.map(g=>btn('lesson',esc(g.title),'ChevronRight','',keyId(g.id))).join('')+'</div>':''}
